@@ -6,4 +6,4 @@ export JAVA_HOME="${JAVA_HOME:-/c/Program Files/Android/Android Studio/jbr}"
 kind=${1:-debug}; task=assembleDebug; [ "$kind" = release ] && task=assembleRelease
 ./gradlew --console=plain -q "$task" || exit 1
 apk=$(ls -t app/build/outputs/apk/$kind/*.apk | head -1); ls -la "$apk"
-if [ "$2" = install ]; then "${ADB:-/c/Users/$USER/AppData/Local/Android/Sdk/platform-tools/adb}" install -r "$apk"; fi
+if [ "$2" = install ]; then "${ADB:-/c/Users/${USERNAME:-$USER}/AppData/Local/Android/Sdk/platform-tools/adb}" install -r "$apk"; fi

@@ -14,13 +14,27 @@ static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static int s_used, s_digital, s_analog, s_ramp;
 static float s_target, s_ly, s_steer;
 static uint64_t s_last;
-static int s_tap_d, s_tap_a;            /* pressed since the last read: a tap between two reads still counts */
+/* A press lasts at least this long: the title reads its pad once a frame, and a
+ * quick tap could start and end between two frames. */
+#define TAP_NS 90000000ull
+static uint64_t s_until[24];             /* 0-15: wButtons bits, 16-23: analog buttons */
+
+static uint64_t now_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
 
 void xbox_extpad_set(int digital, int analog, float steer, float ly, int ramp)
 {
     pthread_mutex_lock(&s_lock);
-    s_tap_d |= digital & ~s_digital;
-    s_tap_a |= analog & ~s_analog;
+    {
+        int i, was = (s_digital & 0xFFFF) | s_analog << 16, is = (digital & 0xFFFF) | analog << 16;
+        for (i = 0; i < 24; i++)
+            if (is & ~was & (1 << i))
+                s_until[i] = now_ns() + TAP_NS;
+    }
     s_digital = digital; s_analog = analog; s_target = steer; s_ly = ly; s_ramp = ramp;
     s_used = 1;
     pthread_mutex_unlock(&s_lock);
@@ -36,14 +50,12 @@ static SHORT add(SHORT a, float b)
 
 void xbox_extpad_state(XBOX_INPUT_STATE *st)
 {
-    struct timespec ts;
     uint64_t now;
     float dt;
-    int i, an;
+    int i, held;
     if (!s_used)
         return;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    now = now_ns();
     pthread_mutex_lock(&s_lock);
     dt = s_last ? (float)((now - s_last) / 1e9) : 0.0f;
     if (dt > 0.05f) dt = 0.05f;
@@ -54,11 +66,13 @@ void xbox_extpad_state(XBOX_INPUT_STATE *st)
         s_steer += fabsf(d) <= rate ? d : d > 0 ? rate : -rate;
     } else
         s_steer = s_target;
-    st->Gamepad.wButtons |= (WORD)(s_digital | s_tap_d);
-    an = s_analog | s_tap_a;
-    s_tap_d = s_tap_a = 0;
+    held = (s_digital & 0xFFFF) | s_analog << 16;
+    for (i = 0; i < 24; i++)
+        if (now < s_until[i])
+            held |= 1 << i;
+    st->Gamepad.wButtons |= (WORD)held;
     for (i = 0; i < 8; i++)
-        if (an & (1 << i))
+        if (held & (0x10000 << i))
             st->Gamepad.bAnalogButtons[i] = 255;
     st->Gamepad.sThumbLX = add(st->Gamepad.sThumbLX, s_steer);
     st->Gamepad.sThumbLY = add(st->Gamepad.sThumbLY, s_ly);

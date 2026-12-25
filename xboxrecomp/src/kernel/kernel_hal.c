@@ -806,7 +806,7 @@ VOID __stdcall xbox_AvSendTVEncoderOption(
          * CreateDevice fails a D3DPRESENTFLAG_WIDESCREEN request unless the
          * widescreen bit (0x00010000) is here. */
         *Result = AV_PACK_HDTV
-                | (AV_STANDARD_NTSC_M << AV_STANDARD_SHIFT)
+                | ((xbox_video_pal() ? AV_STANDARD_PAL_I : AV_STANDARD_NTSC_M) << AV_STANDARD_SHIFT)
                 | AV_REFRESH_60Hz
                 | (xbox_video_widescreen() ? XC_VIDEO_FLAGS_WIDESCREEN : 0);
         break;

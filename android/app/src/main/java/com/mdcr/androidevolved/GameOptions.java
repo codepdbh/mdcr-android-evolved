@@ -57,13 +57,14 @@ final class GameOptions {
         if (scale.equals("auto")) scale = p.scale;
         if (fps.equals("auto")) fps = p.fps;
         if (q.equals("auto")) q = p.quality;
+        String language = GameFiles.edition(c).startsWith("usa") ? "en" : get(c, LANGUAGE); // the USA disc has English only
         boolean high = q.equals("high"), low = q.equals("low");
         return new String[] {
             "RECOMP_GL_SCALE", scale, "MC3_FRAME_RATE", fps,
             "RECOMP_GL_FXAA", high ? "1" : "0", "RECOMP_GL_SHARPEN", high ? "0.5" : "0",
             "RECOMP_GL_ANISO", high ? "8" : low ? "1" : "2", "RECOMP_GL_UI_SCALE", high ? "2" : "1",
             "RECOMP_GL_MOVIE_HD", high ? "1" : "0",
-            "RECOMP_LANGUAGE", get(c, LANGUAGE), "RECOMP_WIDESCREEN", get(c, WIDE),
+            "RECOMP_LANGUAGE", language, "RECOMP_PAL", language.equals("en") ? "0" : "1", "RECOMP_WIDESCREEN", get(c, WIDE),
             "MC3_SKIP_MOVIES", get(c, MOVIES).equals("0") ? "1" : "0",
             "RECOMP_AUDIO_VOLUME", get(c, VOLUME),
             "RECOMP_GL_TEX_MB", p.textureMb, "MDCR_GPU", p.family, "RECOMP_QUIET", "1", "RECOMP_TOUCH_PAD", "0",

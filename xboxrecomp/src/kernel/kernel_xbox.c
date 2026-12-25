@@ -137,6 +137,20 @@ int xbox_video_widescreen(void)
     return ws;
 }
 
+/* A European console at PAL-60 (RECOMP_PAL=1). Europe's multi-language titles
+ * ask for it before they look at the language: MC3 Remix loads its French,
+ * German, Spanish and Italian texts on a PAL console only, and shows raw text
+ * IDs in those languages on an NTSC one. Still 60 Hz. */
+int xbox_video_pal(void)
+{
+    static int pal = -1;
+    if (pal < 0) {
+        const char *e = getenv("RECOMP_PAL");
+        pal = e && e[0] == '1';
+    }
+    return pal;
+}
+
 /* The dashboard language the title reads (XC_LANGUAGE): RECOMP_LANGUAGE=
  * en, ja, de, fr, es, it, ko, zh, pt, or the number (1-9). English unless
  * set. A multi-language disc (MC3's European one) picks its text and speech
@@ -186,7 +200,8 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
         /* NTSC 480i, widescreen unless RECOMP_WIDESCREEN=0. HDTV modes
          * stay off: the presenter scales whatever the title renders. */
         if (ValueLength >= sizeof(ULONG)) {
-            *(PULONG)Value = xbox_video_widescreen() ? XC_VIDEO_FLAGS_WIDESCREEN : 0;
+            *(PULONG)Value = (xbox_video_widescreen() ? XC_VIDEO_FLAGS_WIDESCREEN : 0)
+                              | (xbox_video_pal() ? XC_VIDEO_FLAGS_PAL_60Hz : 0);
             if (Type) *Type = 4; /* REG_DWORD */
             if (ResultLength) *ResultLength = sizeof(ULONG);
         }
@@ -218,6 +233,16 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
         /* Region 1 (North America) */
         if (ValueLength >= sizeof(ULONG)) {
             *(PULONG)Value = 1;
+            if (Type) *Type = 4;
+            if (ResultLength) *ResultLength = sizeof(ULONG);
+        }
+        break;
+
+    case 0x103:   /* XC_FACTORY_AV_REGION: what XGetVideoStandard reads */
+        /* Left at 0 without RECOMP_PAL, as before: MC3 drops the dashboard
+         * language for an answer of NTSC-M (0x00400100). */
+        if (ValueLength >= sizeof(ULONG)) {
+            *(PULONG)Value = xbox_video_pal() ? 0x00800300 : 0;     /* PAL-I */
             if (Type) *Type = 4;
             if (ResultLength) *ResultLength = sizeof(ULONG);
         }
