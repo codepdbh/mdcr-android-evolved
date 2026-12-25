@@ -18,12 +18,15 @@ Tomadas en un Redmi Note 8 (Snapdragon 665).
 | ![Carrera con lluvia](docs/screenshots/carrera-2.jpg) | ![Carrera con lluvia](docs/screenshots/carrera-3.jpg) |
 
 ## Jugar
+Descarga el APK y sigue el tutorial en [Releases](https://github.com/codepdbh/mdcr-android-evolved/releases).
+
 1. Consigue una imagen de tu disco de Xbox original, edición **Remix** de Europa o USA (la de PlayStation 2 no sirve).
 2. Cópiala en cualquier carpeta del teléfono.
 3. Abre la app, pulsa **Elegir carpeta de la ISO** y espera a que se descomprima. Solo se hace una vez (unos 4,8 GB).
 4. Pulsa **JUGAR**.
 
 Requisitos: Android 10 o superior, ARM64 y OpenGL ES 3.1 (recomendado 3.2).
+También hay un APK de 32 bits experimental: compila, pero no se ha probado en ningún teléfono.
 
 ## Compilar
 Ver [docs/ANDROID.md](docs/ANDROID.md).
