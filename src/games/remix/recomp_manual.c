@@ -2270,6 +2270,7 @@ extern void sub_002C4DB0_gen(void);
 extern void sub_0020E2D0(void), sub_0020E9C0(void);
 static float s_nominal_step;            /* what the game asked for; 0: none */
 static int s_race_starting;
+static int s_console_frame = 1;         /* the console would have shown this frame */
 
 static int frame_rate(void)
 {
@@ -2318,6 +2319,7 @@ static int follow_frames(float real)
         if (frame_rate() > 30)
             xbox_vblank_multiple(race ? frame_rate() / 30 : 1);
     }
+    s_console_frame = 1;
     if (!on || !race || MEM8(0x004B2D68u))
         return 0;
     unit = frame_rate() > 30 ? 1.0f / (float)frame_rate() : s_nominal_step;
@@ -2348,7 +2350,25 @@ static int follow_frames(float real)
         step = (float)v / 65535.0f;         /* the same in the race and in its replay */
     }
     MEMF(0x004B2D58u) = step;
+    if (step < s_nominal_step * 0.9f) {
+        static float clock;
+        clock += step;
+        s_console_frame = clock > s_nominal_step * 0.99f;
+        if (s_console_frame)
+            clock = clock > s_nominal_step * 2.0f ? 0.0f : clock - s_nominal_step;
+    }
     return 1;
+}
+
+/* Each slipping wheel emits one particle of smoke a frame (called from
+ * sub_00079FE0's loop, back at 0x0007A16D): as many a second as on the
+ * console, not twice, which also saves drawing them. */
+extern void sub_00056680_gen(void);
+void sub_00056680(void)
+{
+    if (!s_console_frame && MEM32(g_esp) == 0x0007A16Du)
+        MEM32(g_esp + 4) = 0;
+    sub_00056680_gen();
 }
 
 /* The camera's shakes add a random offset drawn anew each frame: at 60 fps
