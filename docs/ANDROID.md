@@ -22,15 +22,17 @@ Todo lo medido es en un Redmi Note 8 (Snapdragon 665, Adreno 610, Android 17), c
 | Escena | FPS |
 |---|---|
 | Menús | 30 |
-| Conducción libre con lluvia, 3 min | 30 casi siempre; dos muestras de 5 s a 27-28 |
-| Carrera de 6 coches con lluvia, unos 3 min | 30 casi siempre; un bajón de unos 20 s a 25-28 |
+| Vídeos de introducción | 30; sonido idéntico a la pista del disco (`tools/audio_diff.py`) |
+| Carrera de 6 coches con lluvia, 14 min seguidos | 30; tres muestras de 5 s a 28,7-28,8 |
+
+En esos 14 minutos: unos 430 MB de memoria sin crecer, batería a 36 °C, sin cierres.
 
 Probado: elegir la carpeta de la ISO, instalación única, guardado, español, carrera arcade, volver desde Inicio y
-desde la pantalla apagada (en segundo plano el juego se congela).
+desde la pantalla apagada (en segundo plano el juego se congela), diálogo de salir, activar, calibrar y apagar la
+inclinación. Los modos de 60 y 120 FPS funcionan, pero este teléfono se queda en unos 25-35 en carrera.
 
-Sin probar: mando, conducción por inclinación, sesiones de más de unos minutos, disco USA, 120 FPS, GLES 3.1 y
-cualquier GPU que no sea la Adreno 610. Los perfiles de Mali, Immortalis, Xclipse y PowerVR salen de sus
-características, no de medidas.
+Sin probar: mando, girar inclinando el teléfono de verdad, disco USA, GLES 3.1 y cualquier GPU que no sea la
+Adreno 610. Los perfiles de Mali, Immortalis, Xclipse y PowerVR salen de sus características, no de medidas.
 
 ## Cómo funciona en Android
 
