@@ -140,6 +140,12 @@ int xbox_host_main_run(int (*fn)(int, char **), int argc, char **argv)
                 SDL_AddEventWatch(host_event_trace, NULL);
             }
             SDL_PumpEvents();
+#ifdef __ANDROID__
+            /* SDL holds a pause (and the resume after it) until these have
+             * left its queue, and the renderer that took them is asleep by
+             * then; android_pause.c has seen them already. */
+            SDL_FlushEvents(SDL_APP_LOWMEMORY, SDL_APP_DIDENTERFOREGROUND);
+#endif
             /* Close button, Cmd+Q, Dock > Quit. Also seen by the renderer
              * at its next frame; here so a quit during a load (no frames)
              * still works. */

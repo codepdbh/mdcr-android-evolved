@@ -3704,8 +3704,35 @@ static void gl_make_window(void *unused)
     }
     if (s_win_for_other)
         SDL_GL_MakeCurrent(s_win, NULL);
+#ifdef __ANDROID__
+    {
+        extern void xbox_android_pause_install(void);
+        xbox_android_pause_install();
+    }
+#endif
 }
 
+/* The app off screen (platform/android_pause.c): this thread lets go of the
+ * context and waits. */
+#ifdef __ANDROID__
+extern volatile int xbox_android_paused;
+extern void xbox_android_pause_wait(SDL_Window *win, SDL_GLContext ctx);
+extern void xbox_android_pause_renderer(void);
+#define GL_PAUSED() xbox_android_paused
+static void gl_pause_point(void)
+{
+    static int told;
+    if (!told) {
+        told = 1;
+        xbox_android_pause_renderer();
+    }
+    if (xbox_android_paused && s_win && s_ctx)
+        xbox_android_pause_wait(s_win, s_ctx);
+}
+#else
+#define GL_PAUSED() 0
+#define gl_pause_point() ((void)0)
+#endif
 static uint64_t s_q_idle_total;                /* the GL thread asleep, ns (its own) */
 volatile unsigned nv2a_gl_presents;           /* frames shown, for the host's counter */
 
@@ -6940,6 +6967,7 @@ swap:
     }
     gl_step_done("present");
     pf_start();
+    gl_pause_point();                           /* the app may be leaving: no swap to a dying surface */
     SDL_GL_SwapWindow(s_win);
     nv2a_gl_presents++;
 #ifdef __ANDROID__
@@ -7335,13 +7363,14 @@ static void *q_gl_thread(void *arg)
             t0 = q_now_ns();
             pthread_mutex_lock(&s_q_lock);
             __atomic_store_n(&s_q_consumer_waits, 1, __ATOMIC_SEQ_CST);
-            while (__atomic_load_n(&s_q_head, __ATOMIC_SEQ_CST) == s_q_tail)
+            while (__atomic_load_n(&s_q_head, __ATOMIC_SEQ_CST) == s_q_tail && !GL_PAUSED())
                 q_timed_wait();
             __atomic_store_n(&s_q_consumer_waits, 0, __ATOMIC_SEQ_CST);
             pthread_mutex_unlock(&s_q_lock);
             t0 = q_now_ns() - t0;
             s_q_idle_total += t0;
             __atomic_add_fetch(&s_q_gl_idle_ns, t0, __ATOMIC_RELAXED);
+            gl_pause_point();
             continue;
         }
         rec = s_q + s_q_tail % Q_BYTES;

@@ -1937,10 +1937,20 @@ VOID GetLocalTime(LPSYSTEMTIME st)
     fill_systemtime(st, &tm, ts.tv_nsec);
 }
 
+/* The clock everything here and the title read. On Android it stands still
+ * while the app is off screen (android_pause.c), so that nothing finds a
+ * quarter of an hour gone in one frame. */
+#ifdef __ANDROID__
+extern void xbox_android_clock(struct timespec *ts);
+#define host_clock(ts) xbox_android_clock(ts)
+#else
+#define host_clock(ts) clock_gettime(CLOCK_MONOTONIC, ts)
+#endif
+
 ULONGLONG GetTickCount64(void)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    host_clock(&ts);
     return (ULONGLONG)ts.tv_sec * 1000ULL + (ULONGLONG)ts.tv_nsec / 1000000ULL;
 }
 
@@ -1949,7 +1959,7 @@ DWORD GetTickCount(void) { return (DWORD)GetTickCount64(); }
 BOOL QueryPerformanceCounter(PLARGE_INTEGER count)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    host_clock(&ts);
     count->QuadPart = (LONGLONG)ts.tv_sec * 1000000000LL + ts.tv_nsec;
     return TRUE;
 }

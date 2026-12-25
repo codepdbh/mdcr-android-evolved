@@ -3049,7 +3049,15 @@ static int kernel_raise_interrupt(uint32_t vector)
  * Late frames need nothing more: NFSU2's D3D flips a frame that missed its
  * vblank as soon as it is queued (sub_002F2080, the immediate-when-late
  * flag), so frame times are not quantised to whole vblanks. */
-#define VBLANK_PERIOD_US 16683                    /* 59.94 Hz */
+#define VBLANK_PERIOD_US (16683 / s_vb_mul)       /* 59.94 Hz, or a multiple */
+
+/* A project that can take more frames than the console showed raises the
+ * blank rate: D3D still flips every second one (MC3: 60 fps races). */
+static volatile int s_vb_mul = 1;
+void xbox_vblank_multiple(int n)
+{
+    s_vb_mul = n < 1 ? 1 : n > 4 ? 4 : n;
+}
 
 static long long vb_now_us(void)
 {

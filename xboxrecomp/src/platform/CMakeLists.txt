@@ -33,7 +33,7 @@ elseif(WIN32)
     pkg_check_modules(PLATFORM_SDL2 REQUIRED IMPORTED_TARGET sdl2)
     target_link_libraries(platform PUBLIC Threads::Threads PkgConfig::PLATFORM_SDL2)
 else()
-    add_library(platform STATIC win32_compat.c host_main.c android_perf.c)
+    add_library(platform STATIC win32_compat.c host_main.c android_perf.c android_pause.c)
     target_include_directories(platform PUBLIC
         ${XBOXRECOMP_SRC_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}
