@@ -216,8 +216,10 @@ static int find_disc(char *out, size_t cap)
 
 void android_boot(void)
 {
+    extern void recomp_ctx_attach(void);
     const char *d = SDL_AndroidGetExternalStoragePath();
     char path[700];
+    recomp_ctx_attach();                     /* SDL made this thread, not us */
     if (!d || !d[0])
         d = SDL_AndroidGetInternalStoragePath();
     snprintf(s_dir, sizeof s_dir, "%s", d ? d : ".");

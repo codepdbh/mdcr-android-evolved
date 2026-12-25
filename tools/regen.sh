@@ -90,6 +90,9 @@ fi
     ${VARIANTS[@]+"${VARIANTS[@]}"} \
     ${RECOMP_ARGS[@]+"${RECOMP_ARGS[@]}"} 2>&1 | tee "$A/recomp.log"
 
+# Registers used outside C locals, for the Android register block.
+"$MC3_PYTHON" "$MC3_REPO/tools/ctx_regs.py" "$MC3_GEN_DIR"
+
 # The trace wrappers are compiled with the lifted code (CMake globs gen/*.c).
 [ -n "${TRACE:-}" ] && cp "$MC3_WORK/trace/trace_wrappers.c" "$TRACE_C"
 # What the build checks the overrides against (mc3_check_lift_fresh).

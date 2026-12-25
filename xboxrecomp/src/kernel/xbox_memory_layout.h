@@ -326,6 +326,7 @@ void xbox_WatchInit(void);
 
 /* Thread-local storage class for the recompiled register set. Must match
  * templates/runtime/recomp_types.h -- a mismatch is a link-time surprise. */
+#include "recomp_ctx.h"
 #if defined(_MSC_VER)
 #  define RECOMP_TLS __declspec(thread)
 #elif defined(__GNUC__) || defined(__clang__)
@@ -398,7 +399,9 @@ typedef union RecompXmm {
  * thread gets its own from xbox_AllocThreadTib() and points g_fs_base at
  * it. */
 #define XBOX_TIB_MAIN       0x00004000
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS uint32_t g_fs_base;
+#endif
 #define XBOX_FS_BASE        g_fs_base
 
 #define XBOX_STACK_BASE     0x00780000

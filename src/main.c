@@ -87,8 +87,10 @@ void switch_raise_thread(void);
 #endif
 
 /* Guest registers: thread-local in the runtime, so declared with RECOMP_TLS. */
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
 extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
+#endif
 extern ptrdiff_t g_xbox_mem_offset;
 extern volatile uint32_t g_icall_trace[16];
 extern volatile uint32_t g_icall_trace_idx;

@@ -156,6 +156,7 @@ extern uint32_t g_xbox_code_hi;
  *
  * On hardware each thread has its own register set, so model it that way.
  * Thread-local costs an indirection per access; a deadlock costs the title. */
+#include "recomp_ctx.h"   /* Android: the registers in one block per thread */
 #if defined(_MSC_VER)
 #  define RECOMP_TLS __declspec(thread)
 #elif defined(__GNUC__) || defined(__clang__)
@@ -164,20 +165,63 @@ extern uint32_t g_xbox_code_hi;
 #  define RECOMP_TLS _Thread_local
 #endif
 
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
 extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
+#endif
+
+/* A register by its real place, whatever a C local shadows (tools/ctx_regs.py). */
+#ifdef RECOMP_USE_CTX
+#define RECOMP_R_eax (RECOMP_CTX->r_eax)
+#define RECOMP_R_ecx (RECOMP_CTX->r_ecx)
+#define RECOMP_R_edx (RECOMP_CTX->r_edx)
+#define RECOMP_R_ebx (RECOMP_CTX->r_ebx)
+#define RECOMP_R_esp (RECOMP_CTX->r_esp)
+#define RECOMP_R_esi (RECOMP_CTX->r_esi)
+#define RECOMP_R_edi (RECOMP_CTX->r_edi)
+#define RECOMP_R_fp_stack (RECOMP_CTX->fp_stack)
+#define RECOMP_R_fp_top (RECOMP_CTX->fp_top)
+#define RECOMP_R_mm0 (RECOMP_CTX->mm[0])
+#define RECOMP_R_mm1 (RECOMP_CTX->mm[1])
+#define RECOMP_R_mm2 (RECOMP_CTX->mm[2])
+#define RECOMP_R_mm3 (RECOMP_CTX->mm[3])
+#define RECOMP_R_mm4 (RECOMP_CTX->mm[4])
+#define RECOMP_R_mm5 (RECOMP_CTX->mm[5])
+#define RECOMP_R_mm6 (RECOMP_CTX->mm[6])
+#define RECOMP_R_mm7 (RECOMP_CTX->mm[7])
+#else
+#define RECOMP_R_eax g_eax
+#define RECOMP_R_ecx g_ecx
+#define RECOMP_R_edx g_edx
+#define RECOMP_R_ebx g_ebx
+#define RECOMP_R_esp g_esp
+#define RECOMP_R_esi g_esi
+#define RECOMP_R_edi g_edi
+#define RECOMP_R_fp_stack g_fp_stack
+#define RECOMP_R_fp_top g_fp_top
+#define RECOMP_R_mm0 g_mm0
+#define RECOMP_R_mm1 g_mm1
+#define RECOMP_R_mm2 g_mm2
+#define RECOMP_R_mm3 g_mm3
+#define RECOMP_R_mm4 g_mm4
+#define RECOMP_R_mm5 g_mm5
+#define RECOMP_R_mm6 g_mm6
+#define RECOMP_R_mm7 g_mm7
+#endif
 
 /* x87 stack. Per-thread for the same reason the integer registers are:
  * arguments are passed in st(0)/st(1) across call boundaries. */
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS double g_fp_stack[8];
 extern RECOMP_TLS int g_fp_top;
+#endif
 
 /* A function whose x87 top index lives in a local (the translator's
  * _localize_x87_stack) takes this thread's stack once, and loads and stores
  * the index around everything that can run other lifted code. */
-static inline double *recomp_fp_base(void) { return g_fp_stack; }
-static inline int recomp_fp_top_ld(void) { return g_fp_top; }
-static inline void recomp_fp_top_st(int top) { g_fp_top = top; }
+static inline double *recomp_fp_base(void) { return RECOMP_R_fp_stack; }
+static inline int recomp_fp_top_ld(void) { return RECOMP_R_fp_top; }
+static inline void recomp_fp_top_st(int top) { RECOMP_R_fp_top = top; }
 
 /**
  * SEH frame pointer bridge.
@@ -195,10 +239,14 @@ static inline void recomp_fp_top_st(int top) { g_fp_top = top; }
  * Per-thread, because a TIB is. fs:[0] is the SEH chain head and fs:[4]
  * reaches the CRT's per-thread data, so a single shared base makes every
  * guest thread the same thread as far as the CRT is concerned. */
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS uint32_t g_fs_base;
+#endif
 #define XBOX_FS_BASE g_fs_base
 
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS uint32_t g_seh_ebp;
+#endif
 
 /* ---- non-local jumps (setjmp / longjmp) --------------------------------
  *
@@ -298,7 +346,12 @@ void recomp_preempt(void);
 #define RECOMP_PREEMPT() do { if (__builtin_expect(g_gil_contended, 0)) recomp_preempt(); } while (0)
 static inline void recomp_spin_hint(void)
 {
+#ifdef RECOMP_USE_CTX
+    unsigned turns = RECOMP_CTX->spin_turns;
+    RECOMP_CTX->spin_turns = turns + 1;
+#else
     static RECOMP_TLS unsigned turns;
+#endif
 #if defined(__aarch64__)
     __asm__ __volatile__("yield");
 #elif defined(__x86_64__) || defined(__i386__)
@@ -315,7 +368,9 @@ static inline void recomp_spin_hint(void)
 #include <setjmp.h>
 jmp_buf *recomp_setjmp_slot(uint32_t buf_va);
 int recomp_guest_longjmp(uint32_t buf_va, uint32_t value);
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS uint32_t g_ebp;
+#endif
 
 /* EFLAGS.DF, and the signed step the string instructions take because of it.
  *
@@ -329,16 +384,20 @@ extern RECOMP_TLS uint32_t g_ebp;
  * be found by name, and the dashboard rebooted rather than showing a UI.
  * memmove's overlapping case is the same instruction and the same bug.
  */
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS int g_df;
+#endif
 #define RECOMP_DF_STEP(n) (g_df ? -(int32_t)(n) : (int32_t)(n))
 
 /* x87 control and status. Thread-local for the same reason the x87 stack
    above is: one guest routine can lift to several C functions, so a compare
    and the FNSTSW that reads it can land in different bodies, and the control
    word has to survive a call. (g_fp_stack/g_fp_top are declared above.) */
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS uint16_t g_fp_control_word;
 extern RECOMP_TLS int g_fp_cmp;
 extern RECOMP_TLS uint16_t g_fp_cc;
+#endif
 #define RECOMP_FCMP_CC(c) ((uint16_t)((c)==2 ? 0x4500u : (c)<0 ? 0x0100u : (c)>0 ? 0u : 0x4000u))
 /* Values in the existing double-backed stack are all representable as normal
  * x87 extended values, including binary64 subnormals. Empty stack tags and
@@ -550,8 +609,10 @@ typedef union RecompXmm {
 } RecompXmm;
 #endif
 
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS RecompXmm g_xmm0, g_xmm1, g_xmm2, g_xmm3;
 extern RECOMP_TLS RecompXmm g_xmm4, g_xmm5, g_xmm6, g_xmm7;
+#endif
 
 /* -- construction -- */
 
@@ -1052,7 +1113,7 @@ extern volatile uint64_t g_icall_guard_misses;
     /* Skip garbage VAs outside code section + kernel thunk range */ \
     if (!RECOMP_ICALL_IS_CODE(_va)) { \
         recomp_icall_not_code_log(_va); \
-        g_esp += 4; eax = 0; RECOMP_ICALL_FAIL_SYNC(); break; \
+        RECOMP_R_esp += 4; RECOMP_R_eax = 0; RECOMP_ICALL_FAIL_SYNC(); break; \
     } \
     recomp_func_t _fn = recomp_lookup_manual(_va); \
     if (!_fn) _fn = recomp_lookup(_va); \
@@ -1060,7 +1121,7 @@ extern volatile uint64_t g_icall_guard_misses;
     if (_fn) { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_RESOLVED); \
                RECOMP_ABI_CALL(_va, _fn); } \
     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
-           recomp_icall_fail_log(_va); g_esp += 4; eax = 0; RECOMP_ICALL_FAIL_SYNC(); } \
+           recomp_icall_fail_log(_va); RECOMP_R_esp += 4; RECOMP_R_eax = 0; RECOMP_ICALL_FAIL_SYNC(); } \
 } while(0)
 
 /**
@@ -1078,7 +1139,7 @@ extern volatile uint64_t g_icall_guard_misses;
     g_icall_count++; \
     if (!RECOMP_ICALL_IS_CODE(_va)) { \
         recomp_icall_not_code_log(_va); \
-        g_esp = (saved_esp); eax = 0; RECOMP_ICALL_FAIL_SYNC(); break; \
+        RECOMP_R_esp = (saved_esp); RECOMP_R_eax = 0; RECOMP_ICALL_FAIL_SYNC(); break; \
     } \
     recomp_func_t _fn = recomp_lookup_manual(_va); \
     if (!_fn) _fn = recomp_lookup(_va); \
@@ -1086,7 +1147,7 @@ extern volatile uint64_t g_icall_guard_misses;
     if (_fn) { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_RESOLVED); \
                RECOMP_ABI_CALL(_va, _fn); } \
     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
-           recomp_icall_fail_log(_va); g_esp = (saved_esp); eax = 0; RECOMP_ICALL_FAIL_SYNC(); } \
+           recomp_icall_fail_log(_va); RECOMP_R_esp = (saved_esp); RECOMP_R_eax = 0; RECOMP_ICALL_FAIL_SYNC(); } \
 } while(0)
 
 /**
@@ -1104,7 +1165,7 @@ extern volatile uint64_t g_icall_guard_misses;
     g_icall_count++; \
     if (!RECOMP_ICALL_IS_CODE(_va)) { \
         recomp_icall_not_code_log(_va); \
-        g_esp = (saved_esp); eax = 0; RECOMP_ICALL_FAIL_SYNC(); break; \
+        RECOMP_R_esp = (saved_esp); RECOMP_R_eax = 0; RECOMP_ICALL_FAIL_SYNC(); break; \
     } \
     RECOMP_ICALL_OBSERVE_SITE((site), _va); \
     recomp_func_t _fn = recomp_lookup_manual(_va); \
@@ -1113,7 +1174,7 @@ extern volatile uint64_t g_icall_guard_misses;
     if (_fn) { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_RESOLVED); \
                RECOMP_ABI_CALL(_va, _fn); } \
     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
-           recomp_icall_fail_log(_va); g_esp = (saved_esp); eax = 0; RECOMP_ICALL_FAIL_SYNC(); } \
+           recomp_icall_fail_log(_va); RECOMP_R_esp = (saved_esp); RECOMP_R_eax = 0; RECOMP_ICALL_FAIL_SYNC(); } \
 } while(0)
 
 /**
@@ -1131,7 +1192,7 @@ extern volatile uint64_t g_icall_guard_misses;
     if (_fn) { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_RESOLVED); \
                RECOMP_ABI_CALL(_va, _fn); } \
     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
-           recomp_icall_fail_log(_va); g_esp += 4; g_eax = 0; RECOMP_ICALL_FAIL_SYNC(); } \
+           recomp_icall_fail_log(_va); RECOMP_R_esp += 4; RECOMP_R_eax = 0; RECOMP_ICALL_FAIL_SYNC(); } \
 } while(0)
 
 /* ================================================================
@@ -1184,15 +1245,17 @@ typedef union RecompMmx {
 } RecompMmx;
 #endif
 
+#ifndef RECOMP_USE_CTX
 extern RECOMP_TLS RecompMmx g_mm0, g_mm1, g_mm2, g_mm3;
 extern RECOMP_TLS RecompMmx g_mm4, g_mm5, g_mm6, g_mm7;
+#endif
 
 /* Loads and stores for a leaf function that keeps registers in C locals
  * (translator.py, _localize_leaf_registers). The locals shadow the globals
  * by name, so the function reaches the real register only through these. */
 #define RECOMP_LEAF_REG(T, R)                                               \
-    static inline T recomp_leaf_ld_##R(void) { return g_##R; }              \
-    static inline void recomp_leaf_st_##R(T v) { g_##R = v; }
+    static inline T recomp_leaf_ld_##R(void) { return RECOMP_R_##R; }       \
+    static inline void recomp_leaf_st_##R(T v) { RECOMP_R_##R = v; }
 RECOMP_LEAF_REG(uint32_t, eax) RECOMP_LEAF_REG(uint32_t, ecx)
 RECOMP_LEAF_REG(uint32_t, edx) RECOMP_LEAF_REG(uint32_t, ebx)
 RECOMP_LEAF_REG(uint32_t, esi) RECOMP_LEAF_REG(uint32_t, edi)
@@ -1208,7 +1271,11 @@ RECOMP_LEAF_REG(RecompMmx, mm6) RECOMP_LEAF_REG(RecompMmx, mm7)
  * that wrote the locals, and the reload after the call put the old values
  * back: store them through to the real registers too. Elsewhere this
  * rewrites the globals with what they already hold. */
+#ifdef RECOMP_USE_CTX
+#define RECOMP_ICALL_FAIL_SYNC() ((void)0)   /* RECOMP_R_* named the real ones */
+#else
 #define RECOMP_ICALL_FAIL_SYNC() do { recomp_leaf_st_esp(g_esp); recomp_leaf_st_eax(g_eax); } while (0)
+#endif
 
 
 static inline RecompMmx MMX_ZERO(void) { RecompMmx r; r.q = 0; return r; }
