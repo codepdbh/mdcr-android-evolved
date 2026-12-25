@@ -19,4 +19,16 @@ endif()
 file(WRITE ${CMAKE_BINARY_DIR}/sdl2cfg/SDL2Config.cmake "set(SDL2_FOUND TRUE)\n")
 set(SDL2_DIR ${CMAKE_BINARY_DIR}/sdl2cfg CACHE PATH "" FORCE)
 
+# Profile-guided: MC3_PGO=gen builds the recording game (it writes
+# files/mdcr.profraw when it leaves the screen), MC3_PGO=<x.profdata> the one
+# laid out and inlined after it. tools/pgo.sh does both.
+if(MC3_PGO STREQUAL "gen")
+    add_compile_options(-fprofile-generate)
+    add_compile_definitions(MC3_PGO_GEN)
+    add_link_options(-fprofile-generate)
+elseif(MC3_PGO AND EXISTS "${MC3_PGO}")
+    add_compile_options(-fprofile-use=${MC3_PGO} -ffunction-sections
+        -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MC3_PGO}")
+endif()
 add_subdirectory(${MC3_REPO} mcdub3)

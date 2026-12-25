@@ -64,6 +64,19 @@ static void *freezer(void *arg)
     return NULL;
 }
 
+#ifdef MC3_PGO_GEN                          /* the recording build: tools/pgo.sh */
+extern void __llvm_profile_set_filename(const char *);
+extern int __llvm_profile_write_file(void);
+static void pgo_write(void)
+{
+    static char path[512];
+    const char *d = SDL_AndroidGetExternalStoragePath();
+    snprintf(path, sizeof path, "%s/mdcr.profraw", d ? d : ".");
+    __llvm_profile_set_filename(path);
+    fprintf(stderr, "[pgo] %s: %s\n", path, __llvm_profile_write_file() ? "failed" : "written");
+}
+#endif
+
 /* On the thread that pumps events, as SDL reports them. */
 static int SDLCALL on_event(void *u, SDL_Event *e)
 {
@@ -83,6 +96,9 @@ static int SDLCALL on_event(void *u, SDL_Event *e)
             __atomic_store_n(&s_stop, mono_ns() - s_behind, __ATOMIC_RELEASE);
         fprintf(stderr, "[app] paused%s\n", s_renderer && !s_parked ? " (the renderer is still busy)" : "");
         pthread_mutex_unlock(&s_lock);
+#ifdef MC3_PGO_GEN
+        pgo_write();
+#endif
     } else if (e->type == SDL_APP_DIDENTERFOREGROUND) {
         pthread_mutex_lock(&s_lock);
         if (xbox_android_paused)

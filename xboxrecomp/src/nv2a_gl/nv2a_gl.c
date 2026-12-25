@@ -321,6 +321,14 @@ static uint64_t hz_now(void)
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
+/* For the times around every draw: only the hitch line reads them, and each
+ * read stalls the core -- 11% of our own code on this thread (2026-12-25). */
+#if defined(__ANDROID__)
+#define hz_draw() (s_pf_on > 0 ? hz_now() : 0)
+#else
+#define hz_draw() hz_now()
+#endif
+
 static inline void pf_start(void)
 {
     if (s_pf_on < 0)
@@ -505,9 +513,18 @@ static int s_watch_hit;
 static int s_watch_dumping;   /* inside a dumped frame: clears are logged too */
 static void watch_shot(const GlSurf *s);   /* RECOMP_GL_WATCH_SHOTS */
 
+/* Addresses that are or were a surface, as a bit filter: most lookups are a
+ * draw's textures, which are not, and walking the table for each touched all
+ * of its cache lines. */
+static uint64_t s_surf_seen[4];
+#define SURF_BIT(va) (((va) * 0x9E3779B1u) >> 24)
+
 static GlSurf *surf_find(uint32_t va)
 {
     int i;
+    uint32_t bit = SURF_BIT(va);
+    if (!(s_surf_seen[bit >> 6] >> (bit & 63) & 1))
+        return NULL;
     for (i = 0; i < GL_MAX_SURF; i++)
         if (s_surf[i].fbo && s_surf[i].va == va)
             return &s_surf[i];
@@ -556,6 +573,7 @@ static GlSurf *surf_get(uint32_t va, uint32_t w, uint32_t h,
     memset(s, 0, sizeof *s);
     s_new_obj = 1;
     s->va = va; s->w = w; s->h = h; s->used = s_frame;
+    s_surf_seen[SURF_BIT(va) >> 6] |= 1ull << (SURF_BIT(va) & 63);
     s->aa_sx = aa_sx; s->aa_sy = aa_sy;
     {
         double kx = s_scale, ky = s_scale;
@@ -4829,7 +4847,7 @@ static void merge_flush(void)
     if (!s_mg_active)
         return;
     s_mg_active = 0;
-    t0 = hz_now();
+    t0 = hz_draw();
     if (s_mg.staged)
         stage_upload();
     mp = s_mg.prog;
@@ -5209,11 +5227,11 @@ static void gl_draw_raw(const Nv2aRawBatch *b)
     }
     {
         uint32_t made = s_prog_made;
-        uint64_t t0 = hz_now();
+        uint64_t t0 = hz_draw();
         p = prog_get(b, &pk);
         if (s_prog_made != made) {
             s_hz_progs += s_prog_made - made;
-            s_hz_prog_ns += hz_now() - t0;
+            s_hz_prog_ns += hz_draw() - t0;
         }
     }
     if (!p)
@@ -5229,11 +5247,11 @@ static void gl_draw_raw(const Nv2aRawBatch *b)
 
     {
         uint32_t texs = s_hz_texs;
-        uint64_t t0 = hz_now();
+        uint64_t t0 = hz_draw();
         for (i = 0; i < 4; i++)
             bind_stage(r, (int)i, tscale[i]);
         if (s_hz_texs != texs)
-            s_hz_tex_ns += hz_now() - t0;
+            s_hz_tex_ns += hz_draw() - t0;
     }
     pf_mark(PF_TEX);
     for (i = 0; i < 8; i++) {
@@ -7266,6 +7284,27 @@ static void q_draw(const Nv2aRawBatch *b)
     /* Pointers become offsets into the record; the GL thread fixes them. */
     for (i = 0; i < nrun; i++)
         memcpy(rec + runs_at[i], run[i].lo, (size_t)(run[i].hi - run[i].lo));
+    if (nv2a_gl_es)
+        /* D3DCOLOR to RGBA here, in the copy just made (still in the cache)
+         * and off the GL thread, the busier one: from now on a plain
+         * four-byte colour (es_vtx_copy then has nothing to swap). */
+        for (a = 0; a < NV2A_RAW_ATTRS; a++)
+            if ((b->attr_direct & (1u << a)) && b->direct[a].type == 0) {
+                const VRun *vr = &run[of_run[a]];
+                uint8_t *q = rec + runs_at[of_run[a]] + (b->direct[a].ptr - vr->lo);
+                uint8_t *e = rec + runs_at[of_run[a]] + (vr->hi - vr->lo);
+                uint32_t st = b->direct[a].stride;
+                do {
+                    uint32_t w;
+                    if (q + 4 > e) break;
+                    memcpy(&w, q, 4);
+                    w = (w & 0xFF00FF00u) | (w >> 16 & 0xFFu) | (w & 0xFFu) << 16;
+                    memcpy(q, &w, 4);
+                    q += st;
+                } while (st);
+                qb->direct[a].type = 4;
+                qb->direct[a].size = 4;
+            }
     for (a = 0; a < NV2A_RAW_ATTRS; a++)
         if (b->attr_direct & (1u << a))
             qb->direct[a].ptr = (const uint8_t *)(uintptr_t)
