@@ -942,11 +942,16 @@ void sub_0020E140(void)
  * runs fast on Linux and reads no clock, so its time base is suspect). */
 volatile long g_mc3_d3d_vblanks;
 volatile uint32_t g_mc3_d3d_device;       /* ecx of the vblank handler: D3D's device */
+extern void xbox_Nv2aVblankTaken(void);
 extern void sub_0041B250_gen(void);
 void sub_0041B250(void)
 {
     g_mc3_d3d_vblanks++;
     g_mc3_d3d_device = g_ecx;
+    /* It ends spinning until PMC_INTR_0's display bit drops, with the guest
+     * lock held: 1.9 ms of every vblank on a Snapdragon 665 while the thread
+     * that clears it woke up (2026-12-25). Its caller has read the bit. */
+    xbox_Nv2aVblankTaken();
     sub_0041B250_gen();
 }
 
