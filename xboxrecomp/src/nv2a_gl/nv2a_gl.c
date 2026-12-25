@@ -3669,6 +3669,7 @@ static void gl_make_window(void *unused)
         SDL_GL_MakeCurrent(s_win, NULL);
 }
 
+static uint64_t s_q_idle_total;                /* the GL thread asleep, ns (its own) */
 volatile unsigned nv2a_gl_presents;           /* frames shown, for the host's counter */
 
 static int ready(void)
@@ -6895,6 +6896,22 @@ swap:
     pf_start();
     SDL_GL_SwapWindow(s_win);
     nv2a_gl_presents++;
+#ifdef __ANDROID__
+    {   /* this frame's work, for the governor (android_perf.c) */
+        extern void xbox_android_frame_done(int64_t work_ns, int64_t target_ns);
+        static uint64_t t_last, idle_last;
+        static int64_t target;
+        uint64_t now = hz_now();
+        if (!target) {
+            const char *e = getenv("MC3_FRAME_RATE");
+            target = 1000000000ll / (e && atoi(e) > 30 ? atoi(e) : 30);
+        }
+        if (t_last)
+            xbox_android_frame_done((int64_t)(now - t_last - (s_q_idle_total - idle_last)), target);
+        t_last = now;
+        idle_last = s_q_idle_total;
+    }
+#endif
     gq_frame_end();
     s_mg_fb_draw = s_mg_fb_read = 0xFFFFFFFFu;   /* whatever the swap did */
     pf_mark(PF_SWAP);
@@ -7255,6 +7272,10 @@ static void *q_gl_thread(void *arg)
     (void)arg;
     xbox_nx_spread_thread();
     xbox_nx_track_thread((void *)q_gl_thread);
+#ifdef __ANDROID__
+    extern void xbox_android_frame_thread(const char *name, int fixed_core);
+    xbox_android_frame_thread("MC3 OpenGL", 1);
+#endif
     for (;;) {
         size_t avail = __atomic_load_n(&s_q_head, __ATOMIC_SEQ_CST) - s_q_tail;
         uint8_t *rec;
@@ -7272,7 +7293,9 @@ static void *q_gl_thread(void *arg)
                 q_timed_wait();
             __atomic_store_n(&s_q_consumer_waits, 0, __ATOMIC_SEQ_CST);
             pthread_mutex_unlock(&s_q_lock);
-            __atomic_add_fetch(&s_q_gl_idle_ns, q_now_ns() - t0, __ATOMIC_RELAXED);
+            t0 = q_now_ns() - t0;
+            s_q_idle_total += t0;
+            __atomic_add_fetch(&s_q_gl_idle_ns, t0, __ATOMIC_RELAXED);
             continue;
         }
         rec = s_q + s_q_tail % Q_BYTES;

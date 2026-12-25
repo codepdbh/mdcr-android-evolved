@@ -1211,6 +1211,10 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
 {
     volatile uint32_t *regs = (volatile uint32_t *)param;
     int prepared = 0;
+#ifdef __ANDROID__
+    extern void xbox_android_frame_thread(const char *name, int fixed_core);
+    xbox_android_frame_thread("MC3 GPU", 0);
+#endif
     while (!InterlockedCompareExchange(&g_nv2a_ack_stop, 0, 0)) {
         if (!prepared) {
             /* The back end's slow set-up before the title draws (prepare). */

@@ -77,7 +77,12 @@ typedef struct { int (*fn)(int, char **); int argc; char **argv; } GuestStart;
 static void *guest_main(void *p)
 {
     GuestStart *g = p;
-    int rc = g->fn(g->argc, g->argv);
+    int rc;
+#ifdef __ANDROID__
+    extern void xbox_android_frame_thread(const char *name, int fixed_core);
+    xbox_android_frame_thread("MC3 game", 1);
+#endif
+    rc = g->fn(g->argc, g->argv);
     pthread_mutex_lock(&s_lock);
     s_exit = 1;
     s_exit_code = rc;

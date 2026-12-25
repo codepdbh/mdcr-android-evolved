@@ -479,7 +479,16 @@ final class RacingControlsView extends View {
             }
             if(action==MotionEvent.ACTION_UP)releaseAll();  // the last finger left
         }
-        invalidate();return true;
+        // A held finger reports a move every few ms: redraw only when a control looks different.
+        int look=look();if(look!=drawnLook||action!=MotionEvent.ACTION_MOVE){drawnLook=look;invalidate();}
+        return true;
+    }
+    private int drawnLook;
+    /** What the picture depends on: who is held, and the wheel's position to 1/40 of its travel. */
+    private int look() {
+        int h=0;
+        for(Control c:fingers.values())h=h*31+(c==null?0:System.identityHashCode(c)+Math.round(c.steering*40));
+        return h;
     }
     @Override public boolean performClick() { super.performClick();return true; }
 }

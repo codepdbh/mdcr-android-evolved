@@ -1030,8 +1030,13 @@ void xbox_nx_thread_report(double interval_s)
     fprintf(stderr, "%s\n", line);
 }
 #else
+#ifdef __ANDROID__            /* android_perf.c */
+void xbox_nx_spread_thread(void);
+void xbox_nx_track_thread(void *entry);
+#else
 void xbox_nx_spread_thread(void) { }
 void xbox_nx_track_thread(void *entry) { (void)entry; }
+#endif
 void xbox_nx_retag_thread(void *entry) { (void)entry; }
 #endif
 
