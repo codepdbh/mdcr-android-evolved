@@ -414,6 +414,18 @@ in nfsu2-sw's README (Configuration section); the toolkit is the same.
   3.1) is slow for guest-lock hand-overs and movies: judge speed on a
   device.
 
+- MDCR Android Evolved (2026-12-25; this fork's app, docs/ANDROID.md): on a
+  Snapdragon 665, found by measuring: (1) thread-local guest registers
+  through tlsdesc were 36% of the game thread (now a block per thread,
+  recomp_ctx.h); (2) D3D's vblank handler span 1.9 ms per vblank with the
+  guest lock held (xbox_Nv2aVblankTaken had no caller); (3) the per-draw
+  clock reads of MC3_PERF were 18% of the GL thread, so only
+  RECOMP_GL_PROF times phases on Android; (4) two tanh stages in a row
+  crushed the sound at volume 100 (now a limiter, apu_dsp.c); (5) SDL holds
+  a pause until its app events leave the queue: host_main.c flushes them.
+  An override's `extern void sub_X_gen(void);` needs its own line, or the
+  translator does not see it.
+
 ### First lift (2026-10-14)
 
 21,585 functions, 0 failed, 2.98 M lines of C in 87 chunks (`--split 250`).

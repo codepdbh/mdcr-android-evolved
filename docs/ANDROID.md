@@ -11,3 +11,39 @@ el código de SDL2 2.32.10 (`MC3_SDL_DIR`) y una terminal bash.
     cd android && ./gradlew assembleRelease
 
 El APK contiene el código traducido de tu copia: es para uso personal.
+
+`tools/apk.sh debug install` compila la variante con símbolos y la instala por adb.
+
+## Estado (2026-12-25)
+
+Todo lo medido es en un Redmi Note 8 (Snapdragon 665, Adreno 610, Android 17), con los ajustes automáticos
+(80 % de la resolución de Xbox, 30 FPS).
+
+| Escena | FPS |
+|---|---|
+| Menús | 30 |
+| Conducción libre con lluvia, 3 min | 30 casi siempre; dos muestras de 5 s a 27-28 |
+| Carrera de 6 coches con lluvia, unos 3 min | 30 casi siempre; un bajón de unos 20 s a 25-28 |
+
+Probado: elegir la carpeta de la ISO, instalación única, guardado, español, carrera arcade, volver desde Inicio y
+desde la pantalla apagada (en segundo plano el juego se congela).
+
+Sin probar: mando, conducción por inclinación, sesiones de más de unos minutos, disco USA, 120 FPS, GLES 3.1 y
+cualquier GPU que no sea la Adreno 610. Los perfiles de Mali, Immortalis, Xclipse y PowerVR salen de sus
+características, no de medidas.
+
+## Cómo funciona en Android
+
+- **Hilos.** Juego, lista de la GPU y OpenGL, en los núcleos rápidos (`android_perf.c`), con avisos ADPF donde existan.
+  `MDCR_AFFINITY=0` y `MDCR_ADPF=0` los apagan.
+- **60 y 120 FPS** (`MC3_FRAME_RATE`). Sólo en conducción: los menús avanzan por fotograma y siguen a 30. El paso del
+  juego sigue al tiempo real, así que por debajo del objetivo no hay cámara lenta; el paso se graba en las repeticiones.
+- **Segundo plano** (`android_pause.c`). El hilo de OpenGL suelta la superficie, otro toma el candado del juego y los
+  relojes se paran hasta volver.
+- **Audio.** Un limitador que baja la ganancia sin deformar la onda; el volumen es lineal.
+
+## Medir
+
+Las variables van en `mcdub3remix_env.txt`, en la carpeta `files` de la app. `RECOMP_FPS_LOG=1` escribe los FPS cada
+5 s y cuánto descansa el hilo de OpenGL; `MC3_PERF=5` da el reparto por hilos; `RECOMP_GL_PROF=1`, las fases del dibujo
+(cuesta un 18 % de ese hilo). `tools/perf.sh` y `tools/perf_gl.sh` perfilan con simpleperf.
