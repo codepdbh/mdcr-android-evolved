@@ -7,7 +7,7 @@ name where registers are __thread and as the block's field on Android. Idempoten
 """
 import glob, re, sys
 
-REGS = 'eax ecx edx ebx esp esi edi'.split() + [f'mm{i}' for i in range(8)]
+REGS = 'eax ecx edx ebx esp esi edi'.split() + [f'{k}{i}' for k in ('mm', 'xmm') for i in range(8)]
 FN = re.compile(r'^void \w+\(void\)[ \t]*\r?\n\{.*?^\}|^void \w+\(void\) \{[^\n]*\}', re.M | re.S)
 total = 0
 

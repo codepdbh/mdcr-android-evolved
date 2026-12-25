@@ -100,7 +100,15 @@ void recomp_debug_service(uint32_t service, uint32_t arg_va);
  *
  * Set once during memory initialization, then read-only.
  */
+#if defined(RECOMP_USE_CTX) && defined(RECOMP_GENERATED_CODE)
+/* Lifted code only runs once the base is set. Declared const there, no guest
+ * store can alias it and the base stays in a register; as a plain global it
+ * was reloaded before nearly every access. The hosted files, which set it,
+ * see the variable. Not for builds with LTO. */
+extern const ptrdiff_t g_xbox_mem_offset;
+#else
 extern ptrdiff_t g_xbox_mem_offset;
+#endif
 
 /* Bounds of the title's executable sections, filled in by
  * xbox_MemoryLayoutInit from the XBE's own section table. Zero means "not
@@ -189,6 +197,14 @@ extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
 #define RECOMP_R_mm5 (RECOMP_CTX->mm[5])
 #define RECOMP_R_mm6 (RECOMP_CTX->mm[6])
 #define RECOMP_R_mm7 (RECOMP_CTX->mm[7])
+#define RECOMP_R_xmm0 (RECOMP_CTX->xmm[0])
+#define RECOMP_R_xmm1 (RECOMP_CTX->xmm[1])
+#define RECOMP_R_xmm2 (RECOMP_CTX->xmm[2])
+#define RECOMP_R_xmm3 (RECOMP_CTX->xmm[3])
+#define RECOMP_R_xmm4 (RECOMP_CTX->xmm[4])
+#define RECOMP_R_xmm5 (RECOMP_CTX->xmm[5])
+#define RECOMP_R_xmm6 (RECOMP_CTX->xmm[6])
+#define RECOMP_R_xmm7 (RECOMP_CTX->xmm[7])
 #else
 #define RECOMP_R_eax g_eax
 #define RECOMP_R_ecx g_ecx
@@ -207,6 +223,14 @@ extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
 #define RECOMP_R_mm5 g_mm5
 #define RECOMP_R_mm6 g_mm6
 #define RECOMP_R_mm7 g_mm7
+#define RECOMP_R_xmm0 g_xmm0
+#define RECOMP_R_xmm1 g_xmm1
+#define RECOMP_R_xmm2 g_xmm2
+#define RECOMP_R_xmm3 g_xmm3
+#define RECOMP_R_xmm4 g_xmm4
+#define RECOMP_R_xmm5 g_xmm5
+#define RECOMP_R_xmm6 g_xmm6
+#define RECOMP_R_xmm7 g_xmm7
 #endif
 
 /* x87 stack. Per-thread for the same reason the integer registers are:
@@ -639,6 +663,14 @@ static inline RecompXmm XMM_SCALAR_BITS(uint32_t bits) {
  * Addresses are guest VAs, so they go through MEM32 like every other
  * access. Done lane-wise, which is also unaligned-safe for movups. */
 
+#ifdef RECOMP_USE_CTX   /* AArch64: one unaligned access, not four volatile ones */
+static inline RecompXmm XMM_MEM(uint32_t addr) {
+    RecompXmm r; __builtin_memcpy(&r, (const void *)XBOX_PTR(addr), 16); return r;
+}
+static inline void XMM_STORE(uint32_t addr, RecompXmm v) {
+    __builtin_memcpy((void *)XBOX_PTR(addr), &v, 16);
+}
+#else
 static inline RecompXmm XMM_MEM(uint32_t addr) {
     RecompXmm r;
     r.u[0] = MEM32(addr);      r.u[1] = MEM32(addr + 4);
@@ -650,6 +682,7 @@ static inline void XMM_STORE(uint32_t addr, RecompXmm v) {
     MEM32(addr)      = v.u[0]; MEM32(addr + 4)  = v.u[1];
     MEM32(addr + 8)  = v.u[2]; MEM32(addr + 12) = v.u[3];
 }
+#endif
 
 /* movlps/movhps move 8 bytes into or out of one half, leaving the
  * other half alone. */
@@ -1264,6 +1297,10 @@ RECOMP_LEAF_REG(RecompMmx, mm0) RECOMP_LEAF_REG(RecompMmx, mm1)
 RECOMP_LEAF_REG(RecompMmx, mm2) RECOMP_LEAF_REG(RecompMmx, mm3)
 RECOMP_LEAF_REG(RecompMmx, mm4) RECOMP_LEAF_REG(RecompMmx, mm5)
 RECOMP_LEAF_REG(RecompMmx, mm6) RECOMP_LEAF_REG(RecompMmx, mm7)
+RECOMP_LEAF_REG(RecompXmm, xmm0) RECOMP_LEAF_REG(RecompXmm, xmm1)
+RECOMP_LEAF_REG(RecompXmm, xmm2) RECOMP_LEAF_REG(RecompXmm, xmm3)
+RECOMP_LEAF_REG(RecompXmm, xmm4) RECOMP_LEAF_REG(RecompXmm, xmm5)
+RECOMP_LEAF_REG(RecompXmm, xmm6) RECOMP_LEAF_REG(RecompXmm, xmm7)
 #undef RECOMP_LEAF_REG
 
 /* An indirect call that finds no target sets esp and eax itself. In a

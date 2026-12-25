@@ -88,14 +88,6 @@ void recomp_ctx_attach(void);
 #define g_mm5 (RECOMP_CTX->mm[5])
 #define g_mm6 (RECOMP_CTX->mm[6])
 #define g_mm7 (RECOMP_CTX->mm[7])
-#endif
-#define g_ebp (RECOMP_CTX->ebp)
-#define g_seh_ebp (RECOMP_CTX->seh_ebp)
-#define g_fs_base (RECOMP_CTX->fs_base)
-#define g_fp_cmp (RECOMP_CTX->fp_cmp)
-#define g_fp_cc (RECOMP_CTX->fp_cc)
-#define g_fp_control_word (RECOMP_CTX->fp_control_word)
-#define g_df (RECOMP_CTX->df)
 #define g_xmm0 (RECOMP_CTX->xmm[0])
 #define g_xmm1 (RECOMP_CTX->xmm[1])
 #define g_xmm2 (RECOMP_CTX->xmm[2])
@@ -104,5 +96,13 @@ void recomp_ctx_attach(void);
 #define g_xmm5 (RECOMP_CTX->xmm[5])
 #define g_xmm6 (RECOMP_CTX->xmm[6])
 #define g_xmm7 (RECOMP_CTX->xmm[7])
+#endif
+#define g_ebp (RECOMP_CTX->ebp)
+#define g_seh_ebp (RECOMP_CTX->seh_ebp)
+#define g_fs_base (RECOMP_CTX->fs_base)
+#define g_fp_cmp (RECOMP_CTX->fp_cmp)
+#define g_fp_cc (RECOMP_CTX->fp_cc)
+#define g_fp_control_word (RECOMP_CTX->fp_control_word)
+#define g_df (RECOMP_CTX->df)
 #endif
 #endif

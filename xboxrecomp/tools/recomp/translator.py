@@ -318,6 +318,7 @@ def _localize_x87_stack(lines):
 # hint, which may hand the guest lock to another thread.
 _REG_CALL_RE = None
 _REG_NAMES = ("eax", "ecx", "edx", "ebx", "esi", "edi", "esp")
+_XMM_NAMES = tuple(f"xmm{i}" for i in range(8))
 
 
 def _localize_registers(lines):
@@ -358,13 +359,25 @@ def _localize_registers(lines):
             or re.search(r"setjmp|longjmp|RECOMP_SEH", text)):
         return lines
     used = [r for r in _REG_NAMES if re.search(rf"\b{r}\b", text)]
+    # The xmm registers too, where that saves more than it costs: each call
+    # stores and reloads every one the function uses, so a function that
+    # mostly passes a float or two between calls keeps the globals.
+    # RECOMP_XMM_LOCALS=0 at regen turns it off.
+    if os.environ.get("RECOMP_XMM_LOCALS", "1") != "0":
+        xmm = [r for r in _XMM_NAMES if re.search(rf"\b{r}\b", text)]
+        ops = len(re.findall(r"\bxmm[0-7]\b", text))
+        calls = len(_REG_CALL_RE.findall(text))
+        if xmm and ops > 2 * calls * len(xmm):
+            used += xmm
     if not used:
         return lines
 
     spill = " ".join(f"recomp_leaf_st_{r}(g_{r});" for r in used)
     reload = " ".join(f"g_{r} = recomp_leaf_ld_{r}();" for r in used)
     out = lines[:at + 1]
-    out.append("    " + " ".join(f"uint32_t g_{r} = recomp_leaf_ld_{r}();" for r in used)
+    out.append("    " + " ".join(
+        f"{'RecompXmm' if r in _XMM_NAMES else 'uint32_t'} g_{r} = recomp_leaf_ld_{r}();"
+        for r in used)
                + " /* registers in locals */")
     for l in body:
         out.append(_wrap_calls(l, _REG_CALL_RE, spill, reload))
