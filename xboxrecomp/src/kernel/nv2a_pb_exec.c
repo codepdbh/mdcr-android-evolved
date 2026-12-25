@@ -4268,6 +4268,57 @@ static int blit_method(uint32_t subch, uint32_t method, uint32_t param)
     return 0;
 }
 
+/* The parameters of one command, `count` of them at p, taken as a whole when
+ * they are what most of a frame's words are: indices, inline vertices and
+ * vertex-program constants. Exactly what nv2a_pb_exec_method would have done
+ * with them one by one, without its tests for each (a tenth of all the CPU a
+ * race used on a Snapdragon 665, 2026-12-25). 0: not one of those. */
+int nv2a_pb_exec_run(uint32_t method, int noninc, const uint32_t *p, uint32_t count)
+{
+    uint32_t w = method / 4, i;
+
+    if (s_fs.on || pb_verbose() || !count)
+        return 0;
+    if (noninc && (method == NV097_ARRAY_ELEMENT16 || method == NV097_INLINE_ARRAY)) {
+        if (s_reg[w] != p[count - 1]) {
+            s_reg[w] = p[count - 1];
+            s_reg_dirty[w >> 4] = 1;
+        }
+        if (!s_gpu.prim)
+            return 1;
+        if (method == NV097_ARRAY_ELEMENT16) {
+            for (i = 0; i < count && s_gpu.idx_count + 2 <= NV_MAX_INDICES; i++) {
+                s_gpu.idx[s_gpu.idx_count++] = (uint16_t)(p[i] & 0xFFFF);
+                s_gpu.idx[s_gpu.idx_count++] = (uint16_t)(p[i] >> 16);
+            }
+        } else {
+            uint32_t room = NV_MAX_INLINE - s_gpu.inline_count;
+            i = count < room ? count : room;
+            memcpy(&s_gpu.inline_buf[s_gpu.inline_count], p, (size_t)i * 4);
+            s_gpu.inline_count += i;
+        }
+        return 1;
+    }
+    if (!noninc && method >= NV097_SET_TRANSFORM_CONSTANT
+            && method + count * 4 <= NV097_SET_TRANSFORM_CONSTANT + 0x80) {
+        uint32_t slot = (method - NV097_SET_TRANSFORM_CONSTANT) / 4;
+        for (i = 0; i < count; i++, slot++, w++) {
+            if (s_reg[w] != p[i]) {
+                s_reg[w] = p[i];
+                s_reg_dirty[w >> 4] = 1;
+            }
+            if (s_vp.const_load < VP_CONSTS)
+                memcpy(&s_vp.c[s_vp.const_load][slot % 4], &p[i], 4);
+            if (slot % 4 == 3)
+                s_vp.const_load++;
+        }
+        s_vp.gen += count;
+        s_vp.const_gen += count;
+        return 1;
+    }
+    return 0;
+}
+
 void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
 {
     static int inited;
