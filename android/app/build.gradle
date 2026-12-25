@@ -1,0 +1,38 @@
+// MDCR ANDROID EVOLVED: the Remix as an APK. The game's data stays outside the APK.
+plugins { id 'com.android.application' }
+def repo = rootProject.projectDir.parentFile
+def sdl = new File(System.getenv('MC3_SDL_DIR') ?: 'D:/ports/toolchain/SDL2-2.32.10')
+def keyProps = new Properties()
+def keyFile = new File(repo, 'keys/android-release.properties')
+if (keyFile.exists()) keyFile.withInputStream { keyProps.load(it) }
+def path = { File f -> f.absolutePath.replace('\\', '/') }
+android {
+    namespace 'com.mdcr.androidevolved'
+    compileSdk 36
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'com.mdcr.androidevolved'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild { cmake {
+            arguments "-DMC3_REPO=${path(repo)}", "-DMC3_SDL_DIR=${path(sdl)}", '-DMC3_GAME=remix',
+                      '-DMC3_PACKAGE_EDITION=eur', '-DMC3_VERSION=0.1.0', '-DMC3_NATIVE_BINK=OFF',
+                      '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+        } }
+    }
+    externalNativeBuild { cmake { path 'jni/CMakeLists.txt'; version '3.31.6' } }
+    sourceSets { main { java.srcDirs += new File(sdl, 'android-project/app/src/main/java') } }
+    signingConfigs { release { if (keyProps.storeFile) {
+        storeFile new File(repo, keyProps.storeFile); storePassword keyProps.storePassword
+        keyAlias keyProps.keyAlias; keyPassword keyProps.keyPassword } } }
+    buildTypes {
+        debug { signingConfig keyProps.storeFile ? signingConfigs.release : signingConfigs.debug }
+        release { minifyEnabled false; signingConfig keyProps.storeFile ? signingConfigs.release : signingConfigs.debug }
+    }
+    lint { abortOnError false; checkReleaseBuilds false }
+    applicationVariants.all { v -> v.outputs.all {
+        outputFileName = "MDCR-Android-Evolved-${v.versionName}${v.buildType.name == 'release' ? '' : '-debug'}.apk" } }
+}

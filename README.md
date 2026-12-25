@@ -1,0 +1,27 @@
+# MDCR ANDROID EVOLVED
+
+Port no oficial para Android de **Midnight Club 3: DUB Edition Remix** (Xbox original), por recompilación estática:
+el código x86 del juego se traduce a C y se compila de forma nativa para ARM64. Sin emulador ni JIT.
+
+> **Necesitas tu propia copia original del juego.** Este repositorio no contiene ni enlaza la ISO, el ejecutable,
+> los datos ni el código generado a partir de ellos. No está afiliado a Rockstar Games, Take-Two ni Microsoft.
+
+**Estado: en desarrollo.** Consulta el historial de commits y [docs/ANDROID.md](docs/ANDROID.md) para ver qué está probado.
+
+## Jugar
+1. Consigue una imagen de tu disco de Xbox original, edición **Remix** de Europa o USA (la de PlayStation 2 no sirve).
+2. Cópiala en cualquier carpeta del teléfono.
+3. Abre la app, pulsa **Elegir carpeta de la ISO** y espera a que se descomprima. Solo se hace una vez (unos 4,8 GB).
+4. Pulsa **JUGAR**.
+
+Requisitos: Android 10 o superior, ARM64 y OpenGL ES 3.1 (recomendado 3.2).
+
+## Compilar
+Ver [docs/ANDROID.md](docs/ANDROID.md).
+
+## Créditos
+- [mcdub3-nx](https://github.com/laureladastra/mcdub3-nx) de Laure Ladastra (MIT): la recompilación, el renderer OpenGL y la base de este port. Su README está en [docs/README-mcdub3-nx.md](docs/README-mcdub3-nx.md).
+- [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) de sp00nz (MIT): las herramientas de recompilación.
+- [mc3port](https://github.com/SickSartori/mc3port) de Gabriel Sartori (MIT): port de PC; arte del launcher y referencia para los 60 FPS.
+- [SDL2](https://github.com/libsdl-org/SDL) (zlib).
+- Launcher y controles basados en [nfsu2-recompiled](https://github.com/codepdbh/nfsu2-recompiled) y [conker-android-evolved](https://github.com/codepdbh/conker-android-evolved).
