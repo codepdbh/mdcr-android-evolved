@@ -108,7 +108,10 @@ if(ANDROID)
     target_link_libraries(${PROJECT_NAME} PRIVATE log android)
     # recomp_ctx.c attaches every thread to its register block; calls inside
     # the library go straight to the function instead of through the PLT.
-    target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=pthread_create -Wl,-Bsymbolic)
+    target_link_options(${PROJECT_NAME} PRIVATE -Wl,-Bsymbolic)
+    if(ANDROID_ABI STREQUAL "arm64-v8a")
+        target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=pthread_create)
+    endif()
 else()
     add_executable(${PROJECT_NAME} ${MC3_SOURCES} ${MC3_GEN_SOURCES})
     set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "${MC3_APP}")

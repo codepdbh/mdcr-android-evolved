@@ -8,6 +8,9 @@ if (keyFile.exists()) keyFile.withInputStream { keyProps.load(it) }
 // -PmdcrPgo=gen graba un perfil; si no, se usa el grabado (tools/pgo.sh), si lo hay
 def pgoFile = new File(repo, 'work-remix/pgo/mdcr.profdata')
 def pgo = project.findProperty('mdcrPgo') ?: (pgoFile.exists() ? pgoFile.absolutePath.replace('\\', '/') : '')
+// -PmdcrAbi=armeabi-v7a: la version de 32 bits (experimental), sin el perfil, que es de arm64
+def abi = project.findProperty('mdcrAbi') ?: 'arm64-v8a'
+if (abi != 'arm64-v8a') pgo = ''
 def fwd = { File f -> f.absolutePath.replace('\\', '/') }
 android {
     namespace 'com.mdcr.androidevolved'
@@ -19,7 +22,7 @@ android {
         targetSdk 35
         versionCode 1
         versionName '0.1.0'
-        ndk { abiFilters 'arm64-v8a' }
+        ndk { abiFilters abi }
         externalNativeBuild { cmake {
             arguments "-DMC3_REPO=${fwd(repo)}", "-DMC3_SDL_DIR=${fwd(sdl)}", '-DMC3_GAME=remix',
                       '-DMC3_PACKAGE_EDITION=eur', '-DMC3_VERSION=0.1.0', '-DMC3_NATIVE_BINK=OFF',
@@ -37,5 +40,5 @@ android {
     }
     lint { abortOnError false; checkReleaseBuilds false }
     applicationVariants.all { v -> v.outputs.all {
-        outputFileName = "MDCR-Android-Evolved-${v.versionName}${v.buildType.name == 'release' ? '' : '-debug'}.apk" } }
+        outputFileName = "MDCR-Android-Evolved-${v.versionName}-${abi == 'arm64-v8a' ? '64bits' : '32bits'}${v.buildType.name == 'release' ? '' : '-debug'}.apk" } }
 }
