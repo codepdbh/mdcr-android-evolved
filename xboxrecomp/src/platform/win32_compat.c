@@ -22,6 +22,7 @@
 #include "win32_compat.h"
 
 #include <pthread.h>
+#include <sys/resource.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -917,6 +918,8 @@ void xbox_nx_raise_host_thread(void)
     if (e && *e == '0')
         return;
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2C);
+#elif defined(__ANDROID__)
+    setpriority(PRIO_PROCESS, (id_t)gettid(), -16);     /* Android's level for audio threads */
 #endif
 }
 

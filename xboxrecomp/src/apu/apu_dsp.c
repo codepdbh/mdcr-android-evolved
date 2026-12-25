@@ -154,6 +154,37 @@ static void dsp_ack_frame(MCPXAPUState *d)
     }
 }
 
+/* The mix goes past full scale: every bin summed, a race's music, engines and
+ * tyres at once. This was a tanh, which bends every loud sample: in a race
+ * most of them, heard as a rough, crushed sound (Android, 2026-12-25; the
+ * output stage then did it again). Now the gain comes down instead, the wave
+ * keeps its shape. One frame (0.67 ms) of delay lets it come down before the
+ * peak; at each frame boundary it is the lower of both sides' needs, so in
+ * between, a straight line, it never lets a peak through. Back up slowly. */
+static void limiter_frame(float mix[NUM_SAMPLES_PER_FRAME][2])
+{
+    static float held[NUM_SAMPLES_PER_FRAME][2], held_need = 1.0f, gain = 1.0f;
+    float peak = 0.0f, need, end;
+    for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+        /* a NaN from a broken voice must not stay in here for good */
+        if (!(fabsf(mix[i][0]) < 64.0f)) mix[i][0] = 0.0f;
+        if (!(fabsf(mix[i][1]) < 64.0f)) mix[i][1] = 0.0f;
+        peak = fmaxf(peak, fmaxf(fabsf(mix[i][0]), fabsf(mix[i][1])));
+    }
+    need = peak > 0.98f ? 0.98f / peak : 1.0f;
+    end = fminf(fminf(held_need, need), gain + 0.0025f);    /* full range in 270 ms */
+    for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+        float g = gain + (end - gain) * (float)(i + 1) / NUM_SAMPLES_PER_FRAME;
+        float l = held[i][0] * g, r = held[i][1] * g;
+        held[i][0] = mix[i][0];
+        held[i][1] = mix[i][1];
+        mix[i][0] = l;
+        mix[i][1] = r;
+    }
+    gain = end;
+    held_need = need;
+}
+
 void mcpx_apu_dsp_init(MCPXAPUState *d)
 {
     /* Allocate minimal DSP state for GP and EP.
@@ -201,6 +232,7 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
     dsp_ack_frame(d);
 
     if (d->monitor.point != MCPX_APU_DEBUG_MON_VP) {
+        float mix[NUM_SAMPLES_PER_FRAME][2];
         for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
             /* Bins 2..31 used to be computed and then dropped on the floor.
              * On hardware the GP and EP mix the submixes down; here they are
@@ -242,16 +274,15 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
                 left = mixbins[0][i];
                 right = mixbins[1][i];
             }
-            /* Summing every bin goes past full scale (1.33 in the intro
-             * movies), and a hard clamp there is audible distortion. tanh is
-             * near-linear below ~0.5 and bends smoothly into [-1, 1]. */
-            left = tanhf(left);
-            right = tanhf(right);
-
+            mix[i][0] = left;
+            mix[i][1] = right;
+        }
+        limiter_frame(mix);
+        for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
             /* Convert to 16-bit and write (not accumulate) into frame buffer.
              * Each of the 8 sub-frames writes its own 32-sample slice. */
-            d->monitor.frame_buf[off + i][0] = (int16_t)(left * 32767.0f);
-            d->monitor.frame_buf[off + i][1] = (int16_t)(right * 32767.0f);
+            d->monitor.frame_buf[off + i][0] = (int16_t)(mix[i][0] * 32767.0f);
+            d->monitor.frame_buf[off + i][1] = (int16_t)(mix[i][1] * 32767.0f);
         }
     }
 

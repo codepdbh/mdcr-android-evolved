@@ -305,6 +305,17 @@ static const char *const s_uf_name[UF_N] = { "surf", "aa", "matrix", "vpoff", "t
 static uint32_t s_pf_uf[UF_N];
 static uint64_t hz_now(void)
 {
+#if defined(__ANDROID__) && defined(__aarch64__)
+    /* The generic timer itself: a few reads a draw through clock_gettime
+     * were 6% of this thread on a Snapdragon 665. */
+    static uint64_t hz;
+    uint64_t t;
+    if (!hz)
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
+    if (hz)
+        return t / hz * 1000000000ull + t % hz * 1000000000ull / hz;
+#endif
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
@@ -7067,12 +7078,7 @@ static uint64_t s_q_dropped;
 /* For the perf report: time the GL thread sat with an empty queue, and the
  * executor was held back (queue full, or two flips queued). ns. */
 static uint64_t s_q_gl_idle_ns, s_q_exec_wait_ns;
-static uint64_t q_now_ns(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-}
+static uint64_t q_now_ns(void) { return hz_now(); }
 
 /* Executor thread: what was last queued, and where the live shadow is. */
 static uint32_t s_q_regs[REG_WORDS], s_q_prog[PROG_ROWS][4];

@@ -23,6 +23,13 @@ void apu_output_safety(const int16_t *in, int16_t *out, int n)
 {
     const float ceiling = 16384.0f;
     int i;
+#ifdef __ANDROID__
+    /* The phone has its own volume and its own limits: scale, no bending
+     * (the mix is limited in apu_dsp.c). */
+    for (i = 0; i < n; i++)
+        out[i] = (int16_t)((float)in[i] * g_xa2_volume);
+    return;
+#endif
     for (i = 0; i < n; i++)
         out[i] = (int16_t)(ceiling * tanhf((float)in[i] * g_xa2_volume / ceiling));
 }
@@ -259,7 +266,7 @@ void xa2_get_stats(Xa2Stats *out)
 #define SDLA_BLOCK_SAMPLES 256
 #define SDLA_BLOCK_BYTES   (SDLA_BLOCK_SAMPLES * SDLA_CHANNELS * (int)sizeof(int16_t))
 #define SDLA_MAX_SAMPLES   1024
-#ifdef __SWITCH__
+#if defined(__SWITCH__) || defined(__ANDROID__)
 #define SDLA_DEFAULT_BLOCKS 12
 #else
 #define SDLA_DEFAULT_BLOCKS 8
@@ -473,6 +480,16 @@ int xa2_submit_samples(const int16_t *samples, int num_samples)
         if (getenv("RECOMP_APU_TRACE") && g_sdla_stats.underruns < 20)
             fprintf(stderr, "[AUDIO] underrun\n");
     }
+#ifdef __ANDROID__
+    if (((g_sdla_frames_written + 1) % 5625) == 0) {        /* every 30 s, if there is news */
+        static unsigned long long was;
+        unsigned long long now = (unsigned long long)(g_sdla_stats.underruns + g_sdla_stats.dropped);
+        if (now != was)
+            fprintf(stderr, "[AUDIO] %llu times empty, %llu blocks dropped so far\n",
+                    (unsigned long long)g_sdla_stats.underruns, (unsigned long long)g_sdla_stats.dropped);
+        was = now;
+    }
+#endif
 
     n = num_samples * SDLA_CHANNELS;
     for (i = 0; i < n; i++) {
