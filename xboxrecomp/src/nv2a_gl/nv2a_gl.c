@@ -478,6 +478,10 @@ static GLint to_stored(uint32_t v, uint32_t p, uint32_t l)
     return (GLint)(((uint64_t)v * p + l / 2) / l);
 }
 
+/* For the [fps] line, since the last: draws put off and times they were run
+ * (df_flush), changes of render target, time in the buffer swap. */
+static uint32_t s_df_puts, s_df_flushes, s_rt_changes;
+static uint64_t s_swap_ns;
 #define GL_MAX_SURF 32
 static GlSurf  s_surf[GL_MAX_SURF];
 static GlSurf *s_last;                  /* last surface drawn or cleared */
@@ -489,15 +493,35 @@ static int     s_drew_any;              /* the title has drawn something */
  * segment a frame on a buffer nobody had copied the last frame into: the
  * 2D engine was ignored (2026-10-24). */
 static int s_ft = -1;
-static char s_ft_log[512];
+static char s_ft_log[2048];
 static size_t s_ft_len;
 static uint32_t s_ft_va, s_ft_n;
 static char s_ft_kind;
+/* RECOMP_GL_FRAMETIME=3: also which surfaces the run sampled ("<82EF1E00"). */
+static uint32_t s_ft_rd[8];
+static int s_ft_nrd;
+static void ft_reads(uint32_t va)
+{
+    int i;
+    for (i = 0; i < s_ft_nrd; i++)
+        if (s_ft_rd[i] == va)
+            return;
+    if (s_ft_nrd < 8)
+        s_ft_rd[s_ft_nrd++] = va;
+}
+
 static void ft_flush_run(void)
 {
     if (s_ft_n && s_ft_len < sizeof s_ft_log - 32)
         s_ft_len += (size_t)snprintf(s_ft_log + s_ft_len, sizeof s_ft_log - s_ft_len,
                                      " %X:%u%c", s_ft_va, s_ft_n, s_ft_kind);
+    if (s_ft >= 3) {
+        int i;
+        for (i = 0; i < s_ft_nrd && s_ft_len < sizeof s_ft_log - 32; i++)
+            s_ft_len += (size_t)snprintf(s_ft_log + s_ft_len, sizeof s_ft_log - s_ft_len,
+                                         "<%X", s_ft_rd[i]);
+        s_ft_nrd = 0;
+    }
     s_ft_n = 0;
 }
 static void ft_note(uint32_t va, char kind)
@@ -786,6 +810,28 @@ static void color_to_depth(const GlSurf *cs, const GlSurf *s)
     state_dirty();
 }
 
+/* RECOMP_GL_SKIP_SURF=<hex>,..: draws nothing into these surfaces. A
+ * measurement: what a pass costs, its trips away from the scene included. */
+static int skip_surf(uint32_t va)
+{
+    static int n = -1;
+    static uint32_t list[8];
+    int i;
+    if (n < 0) {
+        const char *e = getenv("RECOMP_GL_SKIP_SURF");
+        n = 0;
+        while (e && *e && n < 8) {
+            char *end;
+            list[n++] = (uint32_t)strtoul(e, &end, 16);
+            e = *end == ',' ? end + 1 : NULL;
+        }
+    }
+    for (i = 0; i < n; i++)
+        if (list[i] == va)
+            return 1;
+    return 0;
+}
+
 static GlSurf *surf_bind(const Nv2aSurface *sf, uint32_t zeta_va)
 {
     uint32_t bpp = sf->bytes_per_pixel ? sf->bytes_per_pixel : 4;
@@ -810,6 +856,11 @@ static GlSurf *surf_bind(const Nv2aSurface *sf, uint32_t zeta_va)
         if (s->vw_frame != s_frame || cw > s->vw)
             s->vw = cw;
         s->vw_frame = s_frame;
+    }
+    {
+        static const GlSurf *was;
+        s_rt_changes += s != was;
+        was = s;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, s->fbo);
     if (s_shared_z < 0) {
@@ -2540,6 +2591,8 @@ static void bind_stage(const uint32_t *regs, int i, float scale[2])
     s_palette_va = s_batch->pal_va[i];
     rt = surf_find(va);
     if (rt) {
+        if (s_ft >= 3)
+            ft_reads(va);
         tex = rt->tex;
         /* The image the title samples is the logical one; the FBO holds it
          * at the anti-aliased size. Normalised coordinates cover both. */
@@ -5195,6 +5248,8 @@ static void gl_draw_raw(const Nv2aRawBatch *b)
     s_draw_changed = 0;
     s_draw_uf = 0;
     s_mg_was_active = s_mg_active;
+    if (skip_surf(b->surface.color_va))
+        return;
     s = surf_bind(&b->surface, b->zeta_va);
     pf_mark(PF_SURF);
     if (!s)
@@ -6773,7 +6828,7 @@ static void gl_flip(void)
             static uint64_t t0;
             if (s_ft < 0) {
                 const char *e = getenv("RECOMP_GL_FRAMETIME");
-                s_ft = e ? (atoi(e) > 1 ? 2 : 1) : 0;
+                s_ft = e ? (atoi(e) > 3 ? 3 : atoi(e) > 1 ? atoi(e) : 1) : 0;
             }
             if (s_ft) {
                 if (!t0) t0 = now;
@@ -6838,9 +6893,16 @@ static void gl_flip(void)
                 xbox_vblank_report(dt, vb, sizeof vb);
                 {
                     static uint64_t idle_was;
-                    fprintf(stderr, "[fps] %.1f fps (frame %u), GL thread idle %d%%, %s\n",
+                    uint32_t fr = s_frame > last_frame ? s_frame - last_frame : 1;
+                    fprintf(stderr, "[fps] %.1f fps (frame %u), GL thread idle %d%%, %s;"
+                            " a frame: %.1f target changes, %.1f draws put off in %.1f goes,"
+                            " swap %.1f ms\n",
                             (s_frame - last_frame) / dt, s_frame,
-                            (int)((s_q_idle_total - idle_was) / (dt * 1e7)), vb);
+                            (int)((s_q_idle_total - idle_was) / (dt * 1e7)), vb,
+                            (double)s_rt_changes / fr, (double)s_df_puts / fr,
+                            (double)s_df_flushes / fr, s_swap_ns / 1e6 / fr);
+                    s_rt_changes = s_df_puts = s_df_flushes = 0;
+                    s_swap_ns = 0;
                     idle_was = s_q_idle_total;
                 }
                 last_frame = s_frame;
@@ -6997,7 +7059,11 @@ swap:
     gl_step_done("present");
     pf_start();
     gl_pause_point();                           /* the app may be leaving: no swap to a dying surface */
-    SDL_GL_SwapWindow(s_win);
+    {
+        uint64_t t0 = hz_now();
+        SDL_GL_SwapWindow(s_win);
+        s_swap_ns += hz_now() - t0;
+    }
     nv2a_gl_presents++;
 #ifdef __ANDROID__
     {   /* this frame's work, for the governor (android_perf.c) */
@@ -7384,6 +7450,221 @@ static void q_flip(void)
     q_publish(size);
 }
 
+/* A record's shadow changes, into the given copies; returns the offset after
+ * them. */
+static size_t q_apply(const uint8_t *rec, uint32_t *regs, uint32_t (*prog)[4], float (*consts)[4])
+{
+    const QHdr *h = (const QHdr *)rec;
+    size_t at = sizeof(QHdr);
+    uint32_t i;
+    for (i = 0; i < h->nreg; i++, at += sizeof(QRegChunk)) {
+        const QRegChunk *c = (const QRegChunk *)(rec + at);
+        memcpy(regs + c->idx * 16, c->w, 64);
+    }
+    for (i = 0; i < h->nprog; i++, at += sizeof(QRow)) {
+        const QRow *r = (const QRow *)(rec + at);
+        memcpy(prog[r->idx], r->w, 16);
+    }
+    for (i = 0; i < h->nconst; i++, at += sizeof(QRow)) {
+        const QRow *r = (const QRow *)(rec + at);
+        memcpy(consts[r->idx], r->w, 16);
+    }
+    return at;
+}
+
+static void q_exec(const uint8_t *rec, const QHdr *h, size_t at,
+                   uint32_t *regs, uint32_t (*prog)[4], float (*consts)[4])
+{
+    if (h->type == Q_DRAW) {
+        Nv2aRawBatch bb = *(const Nv2aRawBatch *)(rec + at);
+        uint32_t a;
+        bb.regs = regs;
+        bb.vp_program = (const uint32_t (*)[4])prog;
+        bb.vp_consts = (const float (*)[4])consts;
+        for (a = 0; a < NV2A_RAW_ATTRS; a++)
+            if (bb.attr_direct & (1u << a))
+                bb.direct[a].ptr = rec + (uintptr_t)bb.direct[a].ptr;
+        bb.attrs = (const float *)(rec + (uintptr_t)bb.attrs);
+        bb.indices = (const uint32_t *)(rec + (uintptr_t)bb.indices);
+        gl_draw_raw(&bb);
+    } else if (h->type == Q_CLEAR) {
+        const QClear *c = (const QClear *)(rec + at);
+        gl_clear(&c->s, &c->rs, c->flags, c->argb, c->zs);
+    } else if (h->type == Q_BLIT) {
+        gl_blit((const Nv2aBlit *)(rec + at));
+    } else if (h->type == Q_FLIP) {
+        gl_flip();
+        __atomic_sub_fetch(&s_q_flips, 1, __ATOMIC_ACQ_REL);
+    }
+}
+
+/* ── Draws into small surfaces, put off (RECOMP_GL_DEFER=1) ──────────
+ *
+ * The Remix goes back and forth between the scene and its effect buffers
+ * (reflections, shadows, glow: 205x205, 307x192) some 35 times a frame, a few
+ * draws each. A phone's GPU renders in tiles: every trip writes the scene's
+ * colour and depth out to memory and loads them again. So a draw or clear
+ * into a small surface other than the one being drawn is left in the queue,
+ * and the scene goes on, until something needs it: a draw that samples the
+ * small surface, one that writes what the put-off draws sample, a blit, a
+ * flip. Then they run, surface by surface, from the registers, program and
+ * constants as they were (a copy from where the first one was put off, plus
+ * every record's changes since). Nothing is reordered across a dependency:
+ * the picture is the same. */
+#define DF_GROUPS 6
+#define DF_READS 24
+#define DF_MAX 1024
+typedef struct { uint32_t c, z, rd[DF_READS]; int nrd; size_t last; } DfGroup;
+static struct {
+    int open, ng, n, ends_put_off;
+    size_t start;
+    DfGroup g[DF_GROUPS];
+    size_t at[DF_MAX];                          /* records put off, and whose */
+    uint8_t of[DF_MAX];
+} s_df;
+static size_t s_q_read;                         /* the GL thread's place; s_q_tail stays behind it */
+static uint32_t s_df_c;                         /* the surface being drawn */
+static uint32_t df_regs0[REG_WORDS], df_regs[REG_WORDS];
+static uint32_t df_prog0[PROG_ROWS][4], df_prog[PROG_ROWS][4];
+static float df_consts0[CONST_ROWS][4], df_consts[CONST_ROWS][4];
+
+static void df_flush(void)
+{
+    GlSurf *last = s_last;
+    int g, k;
+    if (!s_df.open)
+        return;
+    merge_flush();
+    for (g = 0; g < s_df.ng; g++) {
+        size_t p = s_df.start;
+        memcpy(df_regs, df_regs0, sizeof df_regs);
+        memcpy(df_prog, df_prog0, sizeof df_prog);
+        memcpy(df_consts, df_consts0, sizeof df_consts);
+        s_regs = df_regs;
+        state_dirty();
+        for (k = 0; k < s_df.n && p <= s_df.g[g].last; ) {
+            const uint8_t *rec = s_q + p % Q_BYTES;
+            const QHdr *h = (const QHdr *)rec;
+            if (h->type != Q_WRAP) {
+                size_t at = q_apply(rec, df_regs, df_prog, df_consts);
+                if (s_df.at[k] == p) {
+                    if (s_df.of[k] == g)
+                        q_exec(rec, h, at, df_regs, df_prog, df_consts);
+                    k++;
+                }
+            }
+            p += h->size;
+        }
+        merge_flush();
+    }
+    s_regs = g_regs;
+    state_dirty();
+    if (!s_df.ends_put_off)
+        s_last = last;                          /* what a flip shows */
+    s_df.open = s_df.ng = s_df.n = 0;
+    s_df_c = 0;
+    s_df_flushes++;
+    __atomic_store_n(&s_q_tail, s_q_read, __ATOMIC_SEQ_CST);    /* the ring up to here is free */
+}
+
+static int df_reads(const DfGroup *g, uint32_t va)
+{
+    int i;
+    for (i = 0; i < g->nrd; i++)
+        if (g->rd[i] == va)
+            return 1;
+    return 0;
+}
+
+/* The record at s_q_read, its changes applied: 1 if put off. */
+static int df_take(const uint8_t *rec, const QHdr *h, size_t at)
+{
+    static int on = -1;
+    uint32_t c, z, w, rd[4];
+    int nrd = 0, i, j, hit = 0, own = -1;
+    DfGroup *g;
+
+    if (on < 0) {
+        const char *e = getenv("RECOMP_GL_DEFER");
+        on = e && *e != '0';            /* off until measured on a phone (2026-12-25) */
+        fprintf(stderr, "  [GL] draws into small surfaces put off until used: %s (RECOMP_GL_DEFER)\n",
+                on ? "on" : "off");
+    }
+    if (!on)
+        return 0;
+    if (h->type == Q_DRAW) {
+        const Nv2aRawBatch *b = (const Nv2aRawBatch *)(rec + at);
+        c = b->surface.color_va;
+        w = b->surface.pitch ? b->surface.pitch / (b->surface.bytes_per_pixel ? b->surface.bytes_per_pixel : 4)
+                             : b->surface.width;
+        z = (g_regs[0x30C / 4] & 1) || (g_regs[0x32C / 4] & 1) ? b->zeta_va : 0;
+        for (i = 0; i < 4; i++) {
+            uint32_t base = (0x1B00u + (uint32_t)i * 0x40u) / 4;
+            if ((g_regs[base + 3] & 0x40000000u) && g_regs[base] && b->tex_va[i])
+                rd[nrd++] = b->tex_va[i];
+        }
+    } else if (h->type == Q_CLEAR) {
+        const QClear *q = (const QClear *)(rec + at);
+        c = q->s.color_va;
+        w = q->s.pitch ? q->s.pitch / (q->s.bytes_per_pixel ? q->s.bytes_per_pixel : 4) : q->s.width;
+        z = q->flags & 3 ? q->rs.zeta_va : 0;
+    } else {                                    /* a blit, a flip */
+        df_flush();
+        return 0;
+    }
+    for (i = 0; i < s_df.ng && !hit; i++) {
+        g = &s_df.g[i];
+        if (g->c == c && g->z == z) {
+            own = i;
+            continue;
+        }
+        hit = g->c == c || (z && (g->z == z || g->c == z || df_reads(g, z)))
+              || g->z == c || df_reads(g, c);
+        for (j = 0; j < nrd; j++)
+            hit |= rd[j] == g->c || rd[j] == g->z;
+    }
+    if (own >= 0)                               /* it samples its own target or depth */
+        for (j = 0; j < nrd; j++)
+            hit |= rd[j] == c || rd[j] == z;
+    if (hit || s_df.n == DF_MAX) {
+        df_flush();
+        own = -1;
+    }
+    if (own < 0 && (c == s_df_c || !w || w >= 512 || !c || s_df.ng == DF_GROUPS)) {
+        s_df_c = c;                             /* drawn now */
+        s_df.ends_put_off = 0;
+        return 0;
+    }
+    if (own < 0) {
+        if (!s_df.open) {                       /* this record's changes are in already: the same again */
+            memcpy(df_regs0, g_regs, sizeof df_regs0);
+            memcpy(df_prog0, g_prog, sizeof df_prog0);
+            memcpy(df_consts0, g_consts, sizeof df_consts0);
+            s_df.start = s_q_read;
+            s_df.open = 1;
+        }
+        own = s_df.ng++;
+        s_df.g[own].c = c; s_df.g[own].z = z; s_df.g[own].nrd = 0;
+    }
+    g = &s_df.g[own];
+    for (j = 0; j < nrd; j++)
+        if (!df_reads(g, rd[j])) {
+            if (g->nrd == DF_READS) {           /* too many to keep: now, then */
+                df_flush();
+                s_df_c = c;
+                s_df.ends_put_off = 0;
+                return 0;
+            }
+            g->rd[g->nrd++] = rd[j];
+        }
+    g->last = s_q_read;
+    s_df.at[s_df.n] = s_q_read;
+    s_df.of[s_df.n++] = (uint8_t)own;
+    s_df.ends_put_off = 1;
+    s_df_puts++;
+    return 1;
+}
+
 static void *q_gl_thread(void *arg)
 {
     extern void xbox_nx_spread_thread(void);
@@ -7396,19 +7677,21 @@ static void *q_gl_thread(void *arg)
     xbox_android_frame_thread("MC3 OpenGL", 1);
 #endif
     for (;;) {
-        size_t avail = __atomic_load_n(&s_q_head, __ATOMIC_SEQ_CST) - s_q_tail;
+        size_t avail = __atomic_load_n(&s_q_head, __ATOMIC_SEQ_CST) - s_q_read;
         uint8_t *rec;
         const QHdr *h;
-        size_t at;
-        uint32_t i;
 
         if (!avail) {
             uint64_t t0;
+            if (s_df.open && (__atomic_load_n(&s_q_producer_waits, __ATOMIC_SEQ_CST) || GL_PAUSED())) {
+                df_flush();                     /* the ring is held by what is put off */
+            }
             merge_flush();                      /* nothing follows: draw what is held */
             t0 = q_now_ns();
             pthread_mutex_lock(&s_q_lock);
             __atomic_store_n(&s_q_consumer_waits, 1, __ATOMIC_SEQ_CST);
-            while (__atomic_load_n(&s_q_head, __ATOMIC_SEQ_CST) == s_q_tail && !GL_PAUSED())
+            while (__atomic_load_n(&s_q_head, __ATOMIC_SEQ_CST) == s_q_read && !GL_PAUSED()
+                   && !(s_df.open && __atomic_load_n(&s_q_producer_waits, __ATOMIC_SEQ_CST)))
                 q_timed_wait();
             __atomic_store_n(&s_q_consumer_waits, 0, __ATOMIC_SEQ_CST);
             pthread_mutex_unlock(&s_q_lock);
@@ -7418,46 +7701,17 @@ static void *q_gl_thread(void *arg)
             gl_pause_point();
             continue;
         }
-        rec = s_q + s_q_tail % Q_BYTES;
+        rec = s_q + s_q_read % Q_BYTES;
         h = (const QHdr *)rec;
         if (h->type != Q_WRAP) {
-            at = sizeof(QHdr);
-            for (i = 0; i < h->nreg; i++, at += sizeof(QRegChunk)) {
-                const QRegChunk *c = (const QRegChunk *)(rec + at);
-                memcpy(g_regs + c->idx * 16, c->w, 64);
-            }
-            for (i = 0; i < h->nprog; i++, at += sizeof(QRow)) {
-                const QRow *r = (const QRow *)(rec + at);
-                memcpy(g_prog[r->idx], r->w, 16);
-            }
-            for (i = 0; i < h->nconst; i++, at += sizeof(QRow)) {
-                const QRow *r = (const QRow *)(rec + at);
-                memcpy(g_consts[r->idx], r->w, 16);
-            }
+            size_t at = q_apply(rec, g_regs, g_prog, g_consts);
             s_regs = g_regs;                    /* what clears/presents read */
-            if (h->type == Q_DRAW) {
-                Nv2aRawBatch bb = *(const Nv2aRawBatch *)(rec + at);
-                uint32_t a;
-                bb.regs = g_regs;
-                bb.vp_program = (const uint32_t (*)[4])g_prog;
-                bb.vp_consts = (const float (*)[4])g_consts;
-                for (a = 0; a < NV2A_RAW_ATTRS; a++)
-                    if (bb.attr_direct & (1u << a))
-                        bb.direct[a].ptr = rec + (uintptr_t)bb.direct[a].ptr;
-                bb.attrs = (const float *)(rec + (uintptr_t)bb.attrs);
-                bb.indices = (const uint32_t *)(rec + (uintptr_t)bb.indices);
-                gl_draw_raw(&bb);
-            } else if (h->type == Q_CLEAR) {
-                const QClear *c = (const QClear *)(rec + at);
-                gl_clear(&c->s, &c->rs, c->flags, c->argb, c->zs);
-            } else if (h->type == Q_BLIT) {
-                gl_blit((const Nv2aBlit *)(rec + at));
-            } else if (h->type == Q_FLIP) {
-                gl_flip();
-                __atomic_sub_fetch(&s_q_flips, 1, __ATOMIC_ACQ_REL);
-            }
+            if (!df_take(rec, h, at))
+                q_exec(rec, h, at, g_regs, g_prog, g_consts);
         }
-        __atomic_store_n(&s_q_tail, s_q_tail + h->size, __ATOMIC_SEQ_CST);
+        s_q_read += h->size;
+        if (!s_df.open)
+            __atomic_store_n(&s_q_tail, s_q_read, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&s_q_producer_waits, __ATOMIC_SEQ_CST)) {
             pthread_mutex_lock(&s_q_lock);
             pthread_cond_broadcast(&s_q_cv);
@@ -7565,6 +7819,8 @@ static void gq_frame_end(void)
                 for (i = 0; i < F->n; i++) {
                     GLuint64 dt = 0;
                     glGetQueryObjectui64v(F->q[i], GL_QUERY_RESULT, &dt);
+                    if (dt > 1000000000ull)     /* disjoint: the clock changed under it */
+                        dt = 0;
                     s_gq_total_ns += dt;
                     for (k = 0; k < GQ_BUCKETS; k++)
                         if (!s_gqb[k].ns && !s_gqb[k].draws && !s_gqb[k].label) {
