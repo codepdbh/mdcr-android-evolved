@@ -423,6 +423,11 @@ in nfsu2-sw's README (Configuration section); the toolkit is the same.
   RECOMP_GL_PROF times phases on Android; (4) two tanh stages in a row
   crushed the sound at volume 100 (now a limiter, apu_dsp.c); (5) SDL holds
   a pause until its app events leave the queue: host_main.c flushes them.
+  (6) lifted code reloaded the guest base at nearly every access and kept
+  xmm registers in memory: the base is const to generated code now (so no
+  LTO there) and xmm live in C locals (RECOMP_XMM_LOCALS); with (1)-(5) a
+  6-car rain race holds 30 fps, ~29 uncapped (CPU-bound: 0.5 scale is no
+  faster).
   An override's `extern void sub_X_gen(void);` needs its own line, or the
   translator does not see it.
 

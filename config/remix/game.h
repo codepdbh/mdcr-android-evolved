@@ -21,12 +21,17 @@
  * RECOMP_GL_CUBO=1: the vertex programs' 192 constants streamed through a
  * uniform buffer and bound by range -- not copied, 3 KB at a time, into the
  * driver's command stream at each of ~270 changes a rain frame. */
+#ifdef __ANDROID__
+#define MC3_LEAN "1"                 /* no worse, a little cheaper, on an Adreno 610 */
+#else
+#define MC3_LEAN "0"
+#endif
 #define MC3_GAME_DEFAULTS(X) \
     X("RECOMP_GL_MERGE", "1") \
     X("RECOMP_GL_PERDRAW", "0") \
     X("RECOMP_GL_MERGE_KB", "256") \
     X("RECOMP_GL_CUBO", "1")          /* constants through a uniform buffer */ \
-    X("RECOMP_GL_LEAN", "0")          /* uniforms all re-sent at a change: played better (2026-10-29) */ \
+    X("RECOMP_GL_LEAN", MC3_LEAN)     /* off: uniforms all re-sent at a change, played better on the Switch (2026-10-29) */ \
     X("RECOMP_GL_SMALL_SCALE", "1")   /* effect buffers at 1x: 1.5 cost 6 ms more GPU */ \
     X("MC3_REALTIME", "1")            /* races in real time below 30 fps: steadier (2026-11-02) */ \
     X("RECOMP_GL_EDGE_TRIM", "2")     /* the race frame's last columns: streaks at the right edge */ \
