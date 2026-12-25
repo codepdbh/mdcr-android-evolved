@@ -313,7 +313,15 @@ static uint64_t hz_now(void)
 static inline void pf_start(void)
 {
     if (s_pf_on < 0)
-        s_pf_on = getenv("MC3_PERF") != NULL || getenv("RECOMP_GL_PROF") != NULL;
+        {
+            /* Eight clock reads a draw: 18% of this thread on a phone, so there
+             * only when asked for by name (2026-12-24). */
+#if defined(__ANDROID__)
+            s_pf_on = getenv("RECOMP_GL_PROF") != NULL;
+#else
+            s_pf_on = getenv("MC3_PERF") != NULL || getenv("RECOMP_GL_PROF") != NULL;
+#endif
+        }
     if (s_pf_on)
         s_pf_t = hz_now();
 }
@@ -359,6 +367,19 @@ static void active_unit(int i)
     }
 }
 /* Bind on the active unit (known after active_unit). */
+/* Whether the driver takes S3TC (DXT) uploads. Phones' do not (Adreno, Mali,
+ * PowerVR: ETC2 and ASTC); on GLES the extension list says, not an error --
+ * a no-error context gives none. */
+static int s_no_error;
+static int s3tc_ok(void)
+{
+    static int ok = -1;
+    if (ok < 0)
+        ok = !nv2a_gl_es || SDL_GL_ExtensionSupported("GL_EXT_texture_compression_s3tc")
+             || SDL_GL_ExtensionSupported("GL_NV_texture_compression_s3tc");
+    return ok;
+}
+
 static void bind_tex(GLuint tex)
 {
     int u = s_active_unit;
@@ -1388,7 +1409,7 @@ static GLuint tex_get(uint32_t va, uint32_t color, uint32_t w, uint32_t h,
         static int s3tc = -1;
         if (s3tc < 0) {
             const char *e = getenv("RECOMP_GL_DXT");
-            s3tc = !(e && *e == '0');
+            s3tc = !(e && *e == '0') && s3tc_ok();
         }
         if (s3tc) {
             GLenum fmt = color == 0x0C ? GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
@@ -1554,6 +1575,7 @@ static void tex_hd(GlTex *t)
 /* Upload h as a new texture; 0 on failure. */
 static GLuint hd_upload(const HdTex *h, uint32_t *bytes)
 {
+    if (!s3tc_ok()) { *bytes = 0; return 0; }
     GLenum fmt = h->alpha ? GL_COMPRESSED_RGBA_S3TC_DXT5_EXT : GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
     GLuint id = 0;
     int l;
@@ -3653,7 +3675,22 @@ static void gl_make_window(void *unused)
         fprintf(stderr, "  [GL] window: %s\n", SDL_GetError());
         return;
     }
+    if (nv2a_gl_es) {
+        /* No error checks in the driver: they are paid on every call, ~10,000
+         * a frame here. RECOMP_GL_NO_ERROR=0, or asking for the errors, keeps
+         * them. Nothing on GLES may depend on glGetError then (see s3tc_ok). */
+        const char *e = getenv("RECOMP_GL_NO_ERROR");
+        s_no_error = !(e && *e == '0') && !getenv("RECOMP_GL_ERRORS");
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, s_no_error);
+    }
     s_ctx = SDL_GL_CreateContext(s_win);
+    if (!s_ctx && s_no_error) {
+        s_no_error = 0;
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 0);
+        s_ctx = SDL_GL_CreateContext(s_win);
+    }
+    if (nv2a_gl_es)
+        fprintf(stderr, "  [GL] driver error checks %s (RECOMP_GL_NO_ERROR)\n", s_no_error ? "off" : "on");
     if (!s_ctx && nv2a_gl_es) {
         /* ES 3.1: many phones, ANGLE (the Android emulator on a Mac) */
         fprintf(stderr, "  [GL] no OpenGL ES 3.2 context (%s); trying 3.1\n", SDL_GetError());
@@ -4839,7 +4876,11 @@ static int lean_on(void)
 {
     if (s_lean < 0) {
         const char *e = getenv("RECOMP_GL_LEAN");
+#if defined(__ANDROID__)
+        s_lean = !(e && e[0] == '0');       /* 0.7 ms a frame on an Adreno 610 */
+#else
         s_lean = e && e[0] == '1';
+#endif
         fprintf(stderr, "  [GL] uniforms sent as they change: %s (RECOMP_GL_LEAN)\n", s_lean ? "on" : "off");
     }
     return s_lean;
@@ -6735,12 +6776,17 @@ static void gl_flip(void)
             double dt;
             clock_gettime(CLOCK_MONOTONIC, &now);
             dt = (double)(now.tv_sec - last.tv_sec) + (now.tv_nsec - last.tv_nsec) / 1e9;
-            if (dt >= 10.0) {
+            if (dt >= 5.0) {
                 extern void xbox_vblank_report(double, char *, size_t);
                 char vb[128];
                 xbox_vblank_report(dt, vb, sizeof vb);
-                fprintf(stderr, "[fps] %.1f fps (frame %u), %s\n",
-                        (s_frame - last_frame) / dt, s_frame, vb);
+                {
+                    static uint64_t idle_was;
+                    fprintf(stderr, "[fps] %.1f fps (frame %u), GL thread idle %d%%, %s\n",
+                            (s_frame - last_frame) / dt, s_frame,
+                            (int)((s_q_idle_total - idle_was) / (dt * 1e7)), vb);
+                    idle_was = s_q_idle_total;
+                }
                 last_frame = s_frame;
                 last = now;
             }
@@ -7381,7 +7427,12 @@ static int gq_enabled(void)
 {
     if (s_gq_on < 0) {
         const char *e = getenv("RECOMP_GL_GPUTIME");
-        s_gq_on = s_pf_on > 0 && !(e && e[0] == '0') && !nv2a_gl_es && glGenQueries && glBeginQuery
+        if (nv2a_gl_es) {              /* GLES: the timer queries' EXT names */
+            int have = SDL_GL_ExtensionSupported("GL_EXT_disjoint_timer_query");
+            *(void **)&glGetQueryObjectiv = have ? SDL_GL_GetProcAddress("glGetQueryObjectivEXT") : NULL;
+            *(void **)&glGetQueryObjectui64v = have ? SDL_GL_GetProcAddress("glGetQueryObjectui64vEXT") : NULL;
+        }
+        s_gq_on = s_pf_on > 0 && !(e && e[0] == '0') && glGenQueries && glBeginQuery
                   && glEndQuery && glGetQueryObjectiv && glGetQueryObjectui64v;
         if (s_pf_on > 0)
             fprintf(stderr, "  [GL] GPU time per render target %s (RECOMP_GL_GPUTIME)\n",
