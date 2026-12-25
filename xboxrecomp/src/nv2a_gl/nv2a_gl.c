@@ -7154,7 +7154,7 @@ typedef struct {
 
 static int s_q_on;
 static uint8_t *s_q;
-static size_t s_q_head, s_q_tail;               /* bytes written / read, ever */
+static uint64_t s_q_head, s_q_tail;               /* bytes written / read, ever */
 static int s_q_consumer_waits, s_q_producer_waits, s_q_flips;
 static pthread_mutex_t s_q_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_q_cv = PTHREAD_COND_INITIALIZER;
@@ -7514,15 +7514,15 @@ static void q_exec(const uint8_t *rec, const QHdr *h, size_t at,
 #define DF_GROUPS 6
 #define DF_READS 24
 #define DF_MAX 1024
-typedef struct { uint32_t c, z, rd[DF_READS]; int nrd; size_t last; } DfGroup;
+typedef struct { uint32_t c, z, rd[DF_READS]; int nrd; uint64_t last; } DfGroup;
 static struct {
     int open, ng, n, ends_put_off;
-    size_t start;
+    uint64_t start;
     DfGroup g[DF_GROUPS];
-    size_t at[DF_MAX];                          /* records put off, and whose */
+    uint64_t at[DF_MAX];                          /* records put off, and whose */
     uint8_t of[DF_MAX];
 } s_df;
-static size_t s_q_read;                         /* the GL thread's place; s_q_tail stays behind it */
+static uint64_t s_q_read;                         /* the GL thread's place; s_q_tail stays behind it */
 static uint32_t s_df_c;                         /* the surface being drawn */
 static uint32_t df_regs0[REG_WORDS], df_regs[REG_WORDS];
 static uint32_t df_prog0[PROG_ROWS][4], df_prog[PROG_ROWS][4];
@@ -7536,7 +7536,7 @@ static void df_flush(void)
         return;
     merge_flush();
     for (g = 0; g < s_df.ng; g++) {
-        size_t p = s_df.start;
+        uint64_t p = s_df.start;
         memcpy(df_regs, df_regs0, sizeof df_regs);
         memcpy(df_prog, df_prog0, sizeof df_prog);
         memcpy(df_consts, df_consts0, sizeof df_consts);

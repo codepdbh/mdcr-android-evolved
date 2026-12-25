@@ -91,6 +91,11 @@ static inline uint64_t muldiv64(uint64_t a, uint32_t b, uint32_t c) {
     /* For our use case (timer math), overflow is unlikely */
     return (uint64_t)(((double)a * b) / c);
 }
+#elif !defined(__SIZEOF_INT128__)   /* 32-bit hosts: in two halves (QEMU's own fallback) */
+static inline uint64_t muldiv64(uint64_t a, uint32_t b, uint32_t c) {
+    uint64_t rl = (a & 0xFFFFFFFFu) * b, rh = (a >> 32) * b + (rl >> 32);
+    return (rh / c) << 32 | (((rh % c) << 32) + (rl & 0xFFFFFFFFu)) / c;
+}
 #else
 static inline uint64_t muldiv64(uint64_t a, uint32_t b, uint32_t c) {
     return (uint64_t)(((unsigned __int128)a * b) / c);

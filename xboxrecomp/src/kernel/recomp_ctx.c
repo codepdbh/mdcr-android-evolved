@@ -41,4 +41,6 @@ int __wrap_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*fn)(voi
         free(s);
     return r;
 }
+#else
+void recomp_ctx_attach(void) { }        /* the registers are __thread variables */
 #endif

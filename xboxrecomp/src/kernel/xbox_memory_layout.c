@@ -158,6 +158,55 @@ static size_t xbox_TiledApertureSize(void)
     return g_memory_size < max ? g_memory_size : max;
 }
 
+#if UINTPTR_MAX == 0xFFFFFFFFu && !defined(_WIN32)
+/* A 32-bit process: the guest's 4 GB are the host's own, turned by the base
+ * (base + guest address wraps around). Find a base at which every range the
+ * layout maps lands on free addresses. 0: none. */
+static uintptr_t find_base_32(void)
+{
+    static const struct { uint32_t at, size; } need[] = {
+        { 0, 128u << 20 },                          /* RAM and its mirror */
+        { XBOX_CONTIG_BASE, XBOX_CONTIG_SIZE },
+        { XBOX_TILED_BASE, XBOX_CONTIG_SIZE },      /* its second view */
+        { XBOX_NV2A_BASE, XBOX_NV2A_SIZE },
+        { XBOX_MCPX_BASE, XBOX_MCPX_SIZE },
+        { XBOX_FLASH_BASE, XBOX_FLASH_SIZE },
+    };
+    static uint32_t used[8192][2];
+    char line[512];
+    int n = 0, i;
+    uint32_t base;
+    unsigned k;
+    FILE *f = fopen("/proc/self/maps", "r");
+    if (!f)
+        return 0;
+    while (n < 8192 && fgets(line, sizeof line, f)) {
+        unsigned long long lo, hi;
+        if (sscanf(line, "%llx-%llx", &lo, &hi) == 2) {
+            used[n][0] = (uint32_t)lo;
+            used[n++][1] = (uint32_t)(hi - 1);
+        }
+    }
+    fclose(f);
+    for (base = 0xF0000000u; base >= 0x10000000u; base -= 0x100000u) {
+        for (k = 0; k < sizeof need / sizeof need[0]; k++) {
+            uint32_t lo = base + need[k].at, hi = lo + (need[k].size - 1);
+            if (hi < lo || lo < 0x10000u || hi >= 0xFFFF0000u)
+                break;
+            for (i = 0; i < n && (used[i][1] < lo || used[i][0] > hi); i++) { }
+            if (i < n)
+                break;
+        }
+        if (k == sizeof need / sizeof need[0]) {
+            fprintf(stderr, "  32-bit process: guest memory at 0x%08X\n", base);
+            return base;
+        }
+    }
+    fprintf(stderr, "  32-bit process: no place for the guest's memory (%d mappings)\n", n);
+    return 0;
+}
+#endif
+
 static HANDLE g_nv2a_ack_thread = NULL;
 static volatile LONG g_nv2a_ack_stop = 0;
 
@@ -2228,7 +2277,9 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          * nothing else maps in between, because this runs before any other
          * thread or device exists. */
         LPVOID span_hint = NULL;
-#if !defined(_WIN32) && !defined(__SWITCH__)
+#if UINTPTR_MAX == 0xFFFFFFFFu && !defined(_WIN32)
+        span_hint = (LPVOID)find_base_32();
+#elif !defined(_WIN32) && !defined(__SWITCH__)
         {
             const size_t guest_space = (size_t)0x100000000ULL;
             void *probe = mmap(NULL, guest_space, PROT_NONE,

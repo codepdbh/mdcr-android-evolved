@@ -472,7 +472,11 @@ extern RECOMP_TLS uint32_t g_fs_base;
 #define XBOX_GUARD_SIZE     0
 
 /** Number of 64 MB mirror views to pre-map (covers 1.75 GB of address space). */
+#if UINTPTR_MAX == 0xFFFFFFFFu
+#define XBOX_NUM_MIRRORS    1       /* a 32-bit process has no room for more */
+#else
 #define XBOX_NUM_MIRRORS    28
+#endif
 
 /* Tiled / write-combined aperture. The NV2A shows physical RAM again here, and
  * titles render through it: physical page P is at XBOX_TILED_BASE + P. Aliases
