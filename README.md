@@ -8,6 +8,15 @@ el código x86 del juego se traduce a C y se compila de forma nativa para ARM64.
 
 **Estado: en desarrollo.** Consulta el historial de commits y [docs/ANDROID.md](docs/ANDROID.md) para ver qué está probado.
 
+## Capturas
+Tomadas en un Redmi Note 8 (Snapdragon 665).
+
+| | |
+|---|---|
+| ![Launcher](docs/screenshots/launcher.jpg) | ![Menú principal](docs/screenshots/menu.jpg) |
+| ![Garaje](docs/screenshots/garaje.jpg) | ![Carrera con lluvia](docs/screenshots/carrera-1.jpg) |
+| ![Carrera con lluvia](docs/screenshots/carrera-2.jpg) | ![Carrera con lluvia](docs/screenshots/carrera-3.jpg) |
+
 ## Jugar
 1. Consigue una imagen de tu disco de Xbox original, edición **Remix** de Europa o USA (la de PlayStation 2 no sirve).
 2. Cópiala en cualquier carpeta del teléfono.
