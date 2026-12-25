@@ -374,6 +374,9 @@ void xbox_sdl_keyboard_state(XBOX_INPUT_STATE *s);
 void xbox_touchpad_controller(int connected);
 int  xbox_touchpad_shown(void);
 void xbox_touchpad_state(XBOX_INPUT_STATE *s);
+/* The host's own touch controls (ext_pad.c). */
+int  xbox_extpad_active(void);
+void xbox_extpad_state(XBOX_INPUT_STATE *s);
 #endif
 
 DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
@@ -416,13 +419,14 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
          * and the on-screen pad (touch_pad.c). */
         if (dwPort == 0)
             xbox_touchpad_controller(0);
-        if (dwPort == 0 && (xbox_sdl_keyboard_enabled() || xbox_touchpad_shown())) {
+        if (dwPort == 0 && (xbox_sdl_keyboard_enabled() || xbox_touchpad_shown() || xbox_extpad_active())) {
             g_controller_connected[0] = TRUE;
             memset(pState, 0, sizeof(XBOX_INPUT_STATE));
             pState->dwPacketNumber = ++g_packet[0];
             if (xbox_sdl_keyboard_enabled())
                 xbox_sdl_keyboard_state(pState);
             xbox_touchpad_state(pState);
+            xbox_extpad_state(pState);
             return ERROR_SUCCESS;
         }
 #endif
@@ -481,6 +485,7 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
     if (dwPort == 0) {
         xbox_touchpad_controller(1);                /* a pad: the overlay goes */
         xbox_touchpad_state(pState);                /* unless shown anyway (RECOMP_TOUCH_PAD=1) */
+        xbox_extpad_state(pState);
     }
 #endif
     return ERROR_SUCCESS;

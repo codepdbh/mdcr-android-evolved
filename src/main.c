@@ -163,7 +163,11 @@ void print_guest_state(void)
 /* The CPU exception handler is in switch_nx.c; it calls print_guest_state. */
 static void install_crash_reporter(void) {}
 #elif !defined(_WIN32)
-#include <execinfo.h>
+#ifdef __ANDROID__
+#  include "android_backtrace.h"
+#else
+#  include <execinfo.h>
+#endif
 
 static void crash_signal(int sig, siginfo_t *si, void *uc)
 {

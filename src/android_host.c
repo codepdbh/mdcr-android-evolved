@@ -285,4 +285,29 @@ void android_boot(void)
         setenv("MC3_SAVE_DIR", path, 1);
     }
 }
+
+/* ── GameActivity.java ─────────────────────────────────────────────── */
+
+extern void xbox_extpad_set(int digital, int analog, float steer, float ly, int ramp);
+extern int (*xbox_keyboard_driving)(void);
+extern volatile unsigned nv2a_gl_presents;
+
+JNIEXPORT void JNICALL Java_com_mdcr_androidevolved_GameActivity_nativePad(
+    JNIEnv *env, jclass cls, jint digital, jint analog, jfloat steer, jfloat ly, jboolean ramp)
+{
+    (void)env; (void)cls;
+    xbox_extpad_set(digital, analog, steer, ly, ramp);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_mdcr_androidevolved_GameActivity_nativeDriving(JNIEnv *env, jclass cls)
+{
+    (void)env; (void)cls;
+    return xbox_keyboard_driving && xbox_keyboard_driving();
+}
+
+JNIEXPORT jint JNICALL Java_com_mdcr_androidevolved_GameActivity_nativeFrames(JNIEnv *env, jclass cls)
+{
+    (void)env; (void)cls;
+    return (jint)nv2a_gl_presents;
+}
 #endif

@@ -3669,6 +3669,8 @@ static void gl_make_window(void *unused)
         SDL_GL_MakeCurrent(s_win, NULL);
 }
 
+volatile unsigned nv2a_gl_presents;           /* frames shown, for the host's counter */
+
 static int ready(void)
 {
     if (s_state)
@@ -6892,6 +6894,7 @@ swap:
     gl_step_done("present");
     pf_start();
     SDL_GL_SwapWindow(s_win);
+    nv2a_gl_presents++;
     gq_frame_end();
     s_mg_fb_draw = s_mg_fb_read = 0xFFFFFFFFu;   /* whatever the swap did */
     pf_mark(PF_SWAP);
