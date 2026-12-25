@@ -63,6 +63,11 @@ public final class GameActivity extends SDLActivity {
             lastFrames = f; lastFrameTime = now; }
         main.postDelayed(this, 250); } };
 
+    @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); if (focus) immersive(); }
+    private void immersive() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
     @Override protected void onResume() { super.onResume(); foreground = true; if (controls != null) { main.post(poll); sensor(); } }
     @Override protected void onPause() { foreground = false; main.removeCallbacks(poll); if (controls != null) { controls.releaseAll(); sensors.unregisterListener(tiltListener); } super.onPause(); }
     @Override protected void onDestroy() { if (inputs != null) inputs.unregisterInputDeviceListener(devices); super.onDestroy(); }

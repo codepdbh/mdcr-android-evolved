@@ -15,7 +15,7 @@ final class GpuProfile {
 
     private GpuProfile(String renderer, String family, int tier, long ramMb) {
         this.renderer = renderer; this.family = family; this.tier = tier;
-        scale = new String[] {"0.65", "1", "1.5", "2"}[tier];
+        scale = new String[] {"0.8", "1", "1.5", "2"}[tier];
         fps = tier >= 2 ? "60" : "30";
         quality = tier == 0 ? "low" : tier == 1 ? "medium" : "high";
         textureMb = ramMb < 3000 ? "96" : ramMb < 4500 ? "128" : "256";

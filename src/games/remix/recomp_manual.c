@@ -2244,33 +2244,146 @@ void sub_00020880(void)
  * time, up to MC3_MAX_DT (0.0667 s), through the same variables the fixed
  * path writes: 0x4B2D70 (step), 0x4B2D4C (scaled), 0x53475C (game time),
  * 0x4B2D48 (clamped) and 0x4B2D50 (its reciprocal). Only steps of 1/30
- * (races); the title flythrough's 1/60 half-speed showcase is left alone.
- * Replays recorded this way may play back slightly differently. */
-static void realtime_step(float real)
+ * (races); the title flythrough's 1/60 half-speed showcase is left alone. */
+
+/* ── Races at 60 fps, and steps that follow the frames shown ──
+ *
+ * MC3_FRAME_RATE=60 (30, the console's, by default; 120 too). D3D shows a
+ * race's frames every second vblank, so the blanks come at twice the rate
+ * while the game runs its races' fixed step (1/30 s, sub_0020BB00), and only
+ * then: menus, the garage and the title flythrough count frames and would
+ * play fast. The fixed step becomes what the last frames really took,
+ * between 1/60 and MC3_MAX_DT: a phone that makes 45 fps drives at the right
+ * speed. It is set before the time manager runs, which then derives the rest
+ * from it as from its own.
+ *
+ * A replay is the race run again from its inputs and ends as soon as a car
+ * is somewhere else, so the step goes into the replay's stream as well, in
+ * the two bytes the game uses for measured steps (sub_0020E9C0 writes,
+ * sub_0020E2D0 reads); from a race's start (state 2) to its next state the
+ * step is the nominal one, for the same reason. All as the PC port does
+ * (src/pc/hle_patches.cpp). */
+extern void xbox_vblank_multiple(int n);
+extern void sub_0020BB00_gen(void);
+extern void sub_001C3B70_gen(void);
+extern void sub_002C4DB0_gen(void);
+extern void sub_0020E2D0(void), sub_0020E9C0(void);
+static float s_nominal_step;            /* what the game asked for; 0: none */
+static int s_race_starting;
+
+static int frame_rate(void)
 {
-    static int on = -1;
-    static float cap;
-    float f = MEMF(0x004B2D58u), scale = MEMF(0x004B2D6Cu), d, cl;
+    static int rate;
+    if (!rate) {
+        const char *e = getenv("MC3_FRAME_RATE");
+        int v = e ? atoi(e) : 30;
+        rate = v >= 120 ? 120 : v >= 60 ? 60 : 30;
+        if (rate > 30)
+            fprintf(stderr, "[TIME] races at up to %d fps (MC3_FRAME_RATE)\n", rate);
+    }
+    return rate;
+}
+
+void sub_0020BB00(void)
+{
+    sub_0020BB00_gen();
+    s_nominal_step = MEMF(0x004B2D58u);
+}
+
+void sub_001C3B70(void)
+{
+    s_race_starting = MEM32(g_esp + 4) == 2;
+    sub_001C3B70_gen();
+}
+
+/* Before the time manager: the step for this frame. `real` is the last
+ * frame's seconds. Returns 1 when it replaced the fixed step. */
+static int follow_frames(float real)
+{
+    static int on = -1, count;
+    static float cap, recent[8];
+    static uint32_t fast;
+    float unit, step = 0.0f;
+    int i, race;
     if (on < 0) {
         const char *e = getenv("MC3_REALTIME"), *c = getenv("MC3_MAX_DT");
-        on = e && e[0] == '1';
+        on = (e && e[0] == '1') || frame_rate() > 30;
         cap = c && atof(c) > 0.0 ? (float)atof(c) : 0.0667f;
         if (cap > 0.1f) cap = 0.1f;
-        if (on)
-            fprintf(stderr, "[TIME] races advance in real time below 30 fps, steps up to %.4f s"
-                    " (MC3_REALTIME)\n", cap);
     }
-    if (!on || MEM32(0x00534770u) == 0 || f < 0.030f || f > 0.037f || real <= f * 1.1f)
+    race = MEM32(0x00534770u) != 0 && s_nominal_step > 0.030f && s_nominal_step < 0.037f;
+    if ((uint32_t)race != fast) {
+        fast = (uint32_t)race;
+        count = 0;
+        if (frame_rate() > 30)
+            xbox_vblank_multiple(race ? frame_rate() / 30 : 1);
+    }
+    if (!on || !race || MEM8(0x004B2D68u))
+        return 0;
+    unit = frame_rate() > 30 ? 1.0f / (float)frame_rate() : s_nominal_step;
+    if (s_race_starting)
+        count = 0;
+    else
+        recent[count++ & 7] = real > cap ? cap : real;
+    if (count >= 8) {
+        for (i = 0; i < 8; i++)
+            step += recent[i];
+        step /= 8.0f;
+    }
+    if (step < unit * 1.1f)
+        step = unit;
+    if (MEM32(0x00534AC4u)) {               /* a replay's stream is open */
+        uint32_t v;
+        if (MEM8(0x00534A9Cu)) {
+            g_esp -= 4; MEM32(g_esp) = 0;   /* return address */
+            sub_0020E2D0();
+            v = g_eax & 0xFFFFu;
+        } else {
+            v = (uint32_t)(step * 65535.0f + 0.5f);
+            g_esp -= 4; MEM32(g_esp) = v;
+            g_esp -= 4; MEM32(g_esp) = 0;   /* return address */
+            sub_0020E9C0();
+            g_esp += 4;                     /* cdecl */
+        }
+        step = (float)v / 65535.0f;         /* the same in the race and in its replay */
+    }
+    MEMF(0x004B2D58u) = step;
+    return 1;
+}
+
+/* The camera's shakes add a random offset drawn anew each frame: at 60 fps
+ * they shook twice as fast. In between the console's frames the offset is
+ * drawn again from the same seed, and the game's own seed moves on as if it
+ * had been drawn. */
+void sub_002C4DB0(void)
+{
+    static struct { uint32_t phase, seed; float clock; } hold[32];
+    static unsigned next;
+    uint32_t seed = MEM32(0x004B2D04u), phase = g_ecx, i;
+    float dt = MEMF(0x004B2D70u);
+    if (frame_rate() <= 30 || dt >= 0.030f) {
+        sub_002C4DB0_gen();
         return;
-    d = real < cap ? real : cap;
-    MEMF(0x004B2D70u) = d;
-    MEMF(0x0053475Cu) += (d - f) * scale;           /* game time: the real step, not f */
-    MEMF(0x004B2D4Cu) = d * scale;
-    cl = d * scale;
-    if (cl < MEMF(0x004B2D60u)) cl = MEMF(0x004B2D60u);
-    if (cl > MEMF(0x004B2D5Cu)) cl = MEMF(0x004B2D5Cu);
-    MEMF(0x004B2D48u) = cl;
-    MEMF(0x004B2D50u) = 1.0f / cl;
+    }
+    for (i = 0; i < 32 && hold[i].phase != phase; i++)
+        ;
+    if (i == 32) {
+        i = next++ & 31;
+        hold[i].phase = phase;
+        hold[i].clock = 1.0f;
+    }
+    hold[i].clock += dt;
+    if (hold[i].clock >= 0.0325f) {
+        hold[i].clock = hold[i].clock >= 0.066f ? 0.0f : hold[i].clock - 1.0f / 30.0f;
+        hold[i].seed = seed;
+        sub_002C4DB0_gen();
+        return;
+    }
+    MEM32(0x004B2D04u) = hold[i].seed;
+    sub_002C4DB0_gen();
+    for (i = 0; i < 3; i++)
+        seed = seed * 214013u + 2531011u;
+    MEM32(0x004B2D04u) = seed;
 }
 
 extern void sub_0020B6F0_gen(void);
@@ -2294,8 +2407,15 @@ void sub_0020B6F0(void)
         real = last_ns ? (float)((now - last_ns) / 1e9) : 0.0f;
         last_ns = now;
     }
-    sub_0020B6F0_gen();
-    realtime_step(real);
+    {
+        float fixed = MEMF(0x004B2D58u);
+        if (follow_frames(real)) {
+            sub_0020B6F0_gen();
+            MEMF(0x004B2D58u) = fixed;
+        } else {
+            sub_0020B6F0_gen();
+        }
+    }
     if (!on)
         return;
     dt = MEMF(0x004B2D70u);
@@ -2313,6 +2433,10 @@ void sub_0020B6F0(void)
                     n, lo, hi, n ? sum / n : 0.0f, MEMF(0x004B2D58u), MEMF(0x004B2D60u), MEMF(0x004B2D5Cu),
                     MEM8(0x00534776u), MEM8(0x00534774u), MEM8(0x00534775u), MEM32(0x00534770u),
                     MEM32(0x00534AC4u), MEM8(0x00534A9Cu));
+            if (MEM32(0x005018E0u) && MEM32(MEM32(0x005018E0u)))
+                fprintf(stderr, "[TIME] tyre smoke's emit: %08X, nominal step %.4f%s\n",
+                        MEM32(MEM32(MEM32(0x005018E0u)) + 0x10), s_nominal_step,
+                        s_race_starting ? ", a race starting" : "");
             n = 0; sum = 0.0f; lo = 1e9f; hi = 0.0f;
             last_ms = ms;
         }
