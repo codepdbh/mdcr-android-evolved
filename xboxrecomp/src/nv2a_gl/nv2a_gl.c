@@ -7636,7 +7636,7 @@ void nv2a_gl_install(void)
         /* Default on for the Switch: MC3's race went from 7 to 10-12 fps
          * with it, the title's GPU wait from 370 to ~25 ms/s (2026-10-20). */
         const char *e = getenv("RECOMP_GL_THREAD");
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) || defined(__ANDROID__)   /* a Redmi Note 8: 25 -> 30 fps */
         int want = !(e && *e == '0');
 #else
         int want = e && *e == '1';
