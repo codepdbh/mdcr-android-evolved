@@ -21,7 +21,8 @@ public final class GameActivity extends SDLActivity {
 
     private RacingControlsView controls; private TextView fps; private boolean foreground;
     private int buttons, lastFrames; private long lastFrameTime; private float touchSteer, tiltSteer; private boolean touchRamp;
-    private boolean tilt, tiltInvert, tiltCalibrate = true; private float tiltSensitivity = 1, tiltNeutral, tiltFiltered;
+    private PadMap padMap; private int padButtons; private final java.util.HashMap<Integer, Integer> padHeld = new java.util.HashMap<>();
+    private boolean tiltInvert, tiltCalibrate = true; private float tiltSensitivity = 1, tiltNeutral, tiltFiltered;
     private SensorManager sensors; private Sensor gravity; private InputManager inputs;
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -36,14 +37,15 @@ public final class GameActivity extends SDLActivity {
         controls = new RacingControlsView(this, new RacingControlsView.Pad() {
             @Override public void button(int code, boolean down) { buttons = down ? buttons | 1 << code : buttons & ~(1 << code); send(); }
             @Override public void steer(float x, boolean ramp) { touchSteer = x; touchRamp = ramp; send(); }
-        }, this::tiltOptions, this::quit, () -> showFps(fps.getVisibility() != View.VISIBLE));
+        }, this::tiltOptions, this::quit, () -> showFps(fps.getVisibility() != View.VISIBLE), () -> padMap.show(this));
+        padMap = new PadMap(this);
         mLayout.addView(controls, new ViewGroup.LayoutParams(-1, -1));
         fps = new TextView(this); fps.setTextColor(0xFF7CFF8A); fps.setTextSize(13); fps.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         fps.setShadowLayer(3, 0, 0, Color.BLACK); RelativeLayout.LayoutParams p = new RelativeLayout.LayoutParams(-2, -2);
         p.addRule(RelativeLayout.CENTER_HORIZONTAL); p.topMargin = 6; mLayout.addView(fps, p);
         showFps(GameOptions.get(this, GameOptions.SHOW_FPS).equals("1"));
-        SharedPreferences s = getSharedPreferences(RacingControlsView.PREFS, MODE_PRIVATE);
-        tilt = s.getBoolean("tilt.enabled", false); tiltInvert = s.getBoolean("tilt.invert", false); tiltSensitivity = s.getFloat("tilt.sensitivity", 1);
+        SharedPreferences s = GameOptions.touch(this);
+        tiltInvert = s.getBoolean("tilt.invert", false); tiltSensitivity = s.getFloat("tilt.sensitivity", 1);
         sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
         gravity = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY); if (gravity == null) gravity = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         inputs = (InputManager) getSystemService(INPUT_SERVICE); inputs.registerInputDeviceListener(devices, main); gamepads();
@@ -51,8 +53,8 @@ public final class GameActivity extends SDLActivity {
     private void showFps(boolean on) { fps.setVisibility(on ? View.VISIBLE : View.GONE); GameOptions.set(this, GameOptions.SHOW_FPS, on ? "1" : "0"); }
     private void send() {
         // codes 0-7 analog (A B X Y BLACK WHITE LT RT), 8.. digital in the Xbox pad's order
-        boolean useTilt = tilt && touchSteer == 0 && controls != null && controls.isDriving();
-        nativePad(buttons >> 8 & 0xFF, buttons & 0xFF, useTilt ? tiltSteer : touchSteer, 0, !useTilt && touchRamp);
+        boolean useTilt = controls != null && controls.tilting() && controls.isDriving(); int all = buttons | padButtons;
+        nativePad(all >> 8 & 0xFF, all & 0xFF, useTilt ? tiltSteer : touchSteer, 0, !useTilt && touchRamp);
     }
     private final Runnable poll = new Runnable() { @Override public void run() {
         if (!foreground) return;
@@ -69,7 +71,7 @@ public final class GameActivity extends SDLActivity {
                 | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
     @Override protected void onResume() { super.onResume(); foreground = true; if (controls != null) { main.post(poll); sensor(); } }
-    @Override protected void onPause() { foreground = false; main.removeCallbacks(poll); if (controls != null) { controls.releaseAll(); sensors.unregisterListener(tiltListener); } super.onPause(); }
+    @Override protected void onPause() { foreground = false; main.removeCallbacks(poll); if (controls != null) { controls.releaseAll(); padHeld.clear(); padButtons = 0; sensors.unregisterListener(tiltListener); } super.onPause(); }
     @Override protected void onDestroy() { if (inputs != null) inputs.unregisterInputDeviceListener(devices); super.onDestroy(); }
     private void quit() {
         new AlertDialog.Builder(this).setTitle("Salir del juego").setMessage("El progreso que no se haya guardado se perderá.")
@@ -82,7 +84,25 @@ public final class GameActivity extends SDLActivity {
         boolean pad = d != null && ((d.getSources() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (d.getSources() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK);
         if (e.getKeyCode() == KeyEvent.KEYCODE_BACK && !pad) { if (e.getAction() == KeyEvent.ACTION_UP) quit(); return true; }
         if (pad && controls != null) controls.gamepadUsed();
+        if (pad && padMap != null && mapped(e)) return true;
         return super.dispatchKeyEvent(e);
+    }
+
+    /** The player's own buttons (PadMap): only while driving, and a button is released where it was pressed. */
+    private boolean mapped(KeyEvent e) {
+        int key = e.getKeyCode(); Integer held = padHeld.get(key);
+        if (e.getAction() == KeyEvent.ACTION_UP) {
+            if (held == null) return false;
+            padHeld.remove(key); if (held >= 0) { padButtons &= ~(1 << held); send(); } return true;
+        }
+        if (held != null) return true;
+        int code = nativeDriving() ? padMap.code(key) : PadMap.PASS;
+        if (code == PadMap.PASS) return false;
+        padHeld.put(key, code); if (code >= 0) { padButtons |= 1 << code; send(); } return true;
+    }
+    /** Always landscape: SDL asks for every orientation when its window is resizable. */
+    @Override public void setOrientationBis(int w, int h, boolean resizable, String hint) {
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
     }
 
     // ---- Gamepads: only external ones; some phones' sensors call themselves joysticks ----
@@ -99,7 +119,7 @@ public final class GameActivity extends SDLActivity {
     }
 
     // ---- Tilt steering ----
-    private void sensor() { sensors.unregisterListener(tiltListener); tiltSteer = 0; tiltCalibrate = true; if (foreground && tilt && gravity != null) sensors.registerListener(tiltListener, gravity, SensorManager.SENSOR_DELAY_GAME); send(); }
+    private void sensor() { sensors.unregisterListener(tiltListener); tiltSteer = 0; tiltCalibrate = true; if (foreground && controls.tilting() && gravity != null) sensors.registerListener(tiltListener, gravity, SensorManager.SENSOR_DELAY_GAME); send(); }
     private final SensorEventListener tiltListener = new SensorEventListener() {
         @Override public void onAccuracyChanged(Sensor s, int a) {}
         @Override public void onSensorChanged(SensorEvent e) {
@@ -112,16 +132,15 @@ public final class GameActivity extends SDLActivity {
             tiltSteer = Math.max(-1, Math.min(1, t)); send();
         } };
     private void tiltOptions() {
-        if (gravity == null) { Toast.makeText(this, "Este teléfono no tiene acelerómetro", Toast.LENGTH_LONG).show(); return; }
+        if (gravity == null) { if (controls.tilting()) { GameOptions.set(this, GameOptions.STEER, "arrows"); controls.relayout(); } Toast.makeText(this, "Este teléfono no tiene acelerómetro", Toast.LENGTH_LONG).show(); return; }
         LinearLayout f = new LinearLayout(this); f.setOrientation(LinearLayout.VERTICAL); int p = Math.round(24 * getResources().getDisplayMetrics().density); f.setPadding(p, p / 3, p, 0);
-        CheckBox on = new CheckBox(this); on.setText("Girar inclinando el teléfono"); on.setChecked(tilt); f.addView(on);
         CheckBox inv = new CheckBox(this); inv.setText("Invertir dirección"); inv.setChecked(tiltInvert); f.addView(inv);
         TextView l = new TextView(this); l.setText("Sensibilidad"); f.addView(l);
         SeekBar s = new SeekBar(this); s.setMax(25); s.setProgress(Math.round(tiltSensitivity * 10) - 5); f.addView(s);
         TextView help = new TextView(this); help.setText("Sostén el teléfono en tu posición de juego al aplicar."); f.addView(help);
         new AlertDialog.Builder(this).setTitle("Conducción por inclinación").setView(f).setPositiveButton("Aplicar y calibrar", (d, w) -> {
-            tilt = on.isChecked(); tiltInvert = inv.isChecked(); tiltSensitivity = (s.getProgress() + 5) / 10f;
-            getSharedPreferences(RacingControlsView.PREFS, MODE_PRIVATE).edit().putBoolean("tilt.enabled", tilt).putBoolean("tilt.invert", tiltInvert).putFloat("tilt.sensitivity", tiltSensitivity).apply();
-            sensor(); }).setNegativeButton("Cancelar", null).show();
+            GameOptions.set(this, GameOptions.STEER, "tilt"); controls.relayout(); tiltInvert = inv.isChecked(); tiltSensitivity = (s.getProgress() + 5) / 10f;
+            GameOptions.touch(this).edit().putBoolean("tilt.invert", tiltInvert).putFloat("tilt.sensitivity", tiltSensitivity).apply();
+            sensor(); }).setNegativeButton("Cancelar", null).setOnDismissListener(d -> sensor()).show();
     }
 }

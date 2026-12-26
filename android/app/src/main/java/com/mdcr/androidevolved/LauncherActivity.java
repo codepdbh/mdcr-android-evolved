@@ -27,7 +27,37 @@ public final class LauncherActivity extends Activity {
         setContentView(build());
         immersive();
     }
-    @Override protected void onResume() { super.onResume(); refresh(); if (installing) main.post(tick); }
+    @Override protected void onResume() {
+        super.onResume(); refresh(); if (installing) main.post(tick);
+        String crash = Diagnostics.unreportedCrash(this); if (crash == null) return;
+        Diagnostics.acknowledge(this);
+        new AlertDialog.Builder(this).setTitle("El juego se cerró").setMessage(crash + ".\n\n¿Quieres enviar las líneas de error a GitHub para que se pueda corregir?")
+            .setPositiveButton("Reportar", (d, w) -> report(crash)).setNegativeButton("Ahora no", null).show();
+    }
+    /** Opens GitHub's new issue with the error lines written; the whole log waits on the clipboard. */
+    private void report(String what) {
+        Toast.makeText(this, "Preparando el registro…", Toast.LENGTH_SHORT).show();
+        android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            Diagnostics.Issue issue; try { issue = Diagnostics.issue(app, what); }
+            catch (RuntimeException e) { android.util.Log.e("MDCR", "report", e); main.post(() -> Toast.makeText(app, "No se pudo preparar el registro: " + e, Toast.LENGTH_LONG).show()); return; }
+            main.post(() -> { if (isFinishing() || isDestroyed()) return;
+                new AlertDialog.Builder(this).setTitle("Reportar un problema en GitHub").setMessage("Se abrirá GitHub con los datos del teléfono y las líneas de error ya escritas. "
+                        + "Cuenta qué pasó y pulsa el botón para enviar; no hay que adjuntar nada. Necesitas una cuenta de GitHub.\n\nEl registro completo queda copiado: "
+                        + "pégalo al final del texto para enviar todas las líneas.\n\nEl reporte es público. No incluye archivos del juego ni partidas.")
+                    .setPositiveButton("Abrir GitHub", (d, w) -> { copy(issue.full); open(issue.uri.toString()); })
+                    .setNeutralButton("Solo copiar", (d, w) -> { copy(issue.full); Toast.makeText(this, "Registro copiado", Toast.LENGTH_SHORT).show(); })
+                    .setNegativeButton("Cancelar", null).show(); });
+        }, "report").start();
+    }
+    private void copy(String text) {
+        try { ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("MDCR", text)); }
+        catch (RuntimeException e) { Toast.makeText(this, "No se pudo copiar el registro", Toast.LENGTH_LONG).show(); }
+    }
+    private void open(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+        catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, "No hay un navegador para abrir " + url, Toast.LENGTH_LONG).show(); }
+    }
     @Override protected void onPause() { main.removeCallbacks(tick); super.onPause(); }
     @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); if (focus) immersive(); }
     private void immersive() {
@@ -61,10 +91,11 @@ public final class LauncherActivity extends Activity {
         pick = button("Elegir carpeta de la ISO", false); pick.setOnClickListener(v -> pickFolder()); card.addView(pick, params(dp(44), 6));
 
         play = button("JUGAR", true); play.setOnClickListener(v -> launch()); left.addView(play, params(dp(56), 10));
-        Button channel = button("Canal del desarrollador oficial", false);
-        channel.setOnClickListener(v -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(CHANNEL))); }
-            catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, CHANNEL, Toast.LENGTH_LONG).show(); } });
-        left.addView(channel, params(dp(42), 8));
+        Button channel = button("Canal del desarrollador", false);
+        channel.setOnClickListener(v -> open(CHANNEL));
+        Button report = button("Reportar un problema", false); report.setOnClickListener(v -> report(installError == null ? null : "No se pudo instalar: " + installError));
+        LinearLayout links = new LinearLayout(this); left.addView(links, params(dp(42), 8));
+        links.addView(report, new LinearLayout.LayoutParams(0, -1, 1f)); LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -1, 1.2f); cp.leftMargin = dp(8); links.addView(channel, cp);
 
         LinearLayout right = card(); LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, -1, 1f); rp.leftMargin = dp(20); columns.addView(right, rp);
         right.addView(label("OPCIONES", 12, ACCENT, true));
@@ -89,9 +120,12 @@ public final class LauncherActivity extends Activity {
                     : o.key.equals(GameOptions.FPS) ? p.fps + " FPS" : p.quality.equals("high") ? "alta" : p.quality.equals("low") ? "baja" : "media");
             options.addView(row(o.title, text, () -> choose(o)));
         }
-        options.addView(row("Controles táctiles", "Restablecer diseño", () -> new AlertDialog.Builder(this).setTitle("Controles táctiles")
-                .setMessage("Se borrarán la posición y el tamaño de los botones. En el juego puedes editarlos con el botón de ajustes.")
-                .setPositiveButton("Restablecer", (d, w) -> getSharedPreferences(RacingControlsView.PREFS, MODE_PRIVATE).edit().clear().commit()).setNegativeButton("Cancelar", null).show()));
+        TextView controls = label("CONTROLES", 12, ACCENT, true); controls.setPadding(0, dp(12), 0, dp(2)); options.addView(controls);
+        for (GameOptions.Option o : GameOptions.CONTROLS) options.addView(row(o.title, o.label(GameOptions.get(this, o.key)), () -> choose(o)));
+        options.addView(row("Mando físico", "Asignar botones", () -> new PadMap(this).show(this)));
+        options.addView(row("Posición de los botones", "Restablecer", () -> new AlertDialog.Builder(this).setTitle("Posición de los botones")
+                .setMessage("Los botones táctiles vuelven a su sitio y a su tamaño, y se muestran todos. En el juego puedes moverlos con el botón de ajustes.")
+                .setPositiveButton("Restablecer", (d, w) -> RacingControlsView.resetPositions(this)).setNegativeButton("Cancelar", null).show()));
     }
     private void choose(GameOptions.Option o) {
         int checked = 0; String current = GameOptions.get(this, o.key);

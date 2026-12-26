@@ -245,6 +245,7 @@ static void install_crash_reporter(void)
     sigaction(SIGBUS, &sa, NULL);
     sigaction(SIGILL, &sa, NULL);
     sigaction(SIGFPE, &sa, NULL);
+    sigaction(SIGABRT, &sa, NULL);          /* a driver or the C library giving up */
     signal(SIGUSR1, snapshot_signal);
 }
 #else

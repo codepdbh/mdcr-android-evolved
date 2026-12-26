@@ -32,8 +32,8 @@ final class RacingControlsView extends View {
     private static final int MODE = -1, STICK = -3, EDIT = -5;
     private static final int ROUND = 0, PEDAL = 1, WHEEL = 2;
     private final Pad pad;
-    private final Runnable configureTilt, quit, toggleFps;
-    private boolean steerLeft, steerRight;
+    private final Runnable configureTilt, quit, toggleFps, padMap;
+    private boolean steerLeft, steerRight, flip, haptic, mapTop, wide;
     private String style;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -64,10 +64,11 @@ final class RacingControlsView extends View {
             area = new RectF(x, y, x+w, y+h); original=new RectF(area); this.shape=shape; this.icon=icon; this.scan=scan; this.color=color;
         }
     }
-    RacingControlsView(Context context, Pad pad, Runnable configureTilt, Runnable quit, Runnable toggleFps) {
+    RacingControlsView(Context context, Pad pad, Runnable configureTilt, Runnable quit, Runnable toggleFps, Runnable padMap) {
         super(context); this.pad=pad;
-        layouts=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
-        style=layouts.getString("style","wheel");this.configureTilt=configureTilt;this.quit=quit;this.toggleFps=toggleFps;
+        layouts=GameOptions.touch(context);this.padMap=padMap;
+        mapTop=GameOptions.mapOnTop(context);wide=GameOptions.get(context,GameOptions.WIDE).equals("1");
+        this.configureTilt=configureTilt;this.quit=quit;this.toggleFps=toggleFps;
         setContentDescription("Controles del juego");
         setHapticFeedbackEnabled(true);
         line.setStyle(Paint.Style.STROKE);line.setStrokeCap(Paint.Cap.ROUND);line.setStrokeJoin(Paint.Join.ROUND);
@@ -76,14 +77,24 @@ final class RacingControlsView extends View {
     private void add(float x, float y, float size, String icon, int scan) {add(x,y,size,size,ROUND,icon,scan,0);}
     private void add(float x, float y, float w, float h, int shape, String icon, int scan, int color) {
         Control c=new Control(x,y,w,h,shape,icon,scan,color);
-        // v2: icon layout; positions saved for the old captioned buttons do not apply.
-        c.id="v2."+(racing?"race."+style+".":"menu.")+scan;
+        // v3: the layout with the map on top; positions saved for the one before do not apply.
+        c.id="v3."+(racing?"race."+style+(flip?".flip.":"."):"menu.")+scan;
+        if(racing&&!editing&&layouts.getBoolean("hide."+scan,false))return;
         float factor=layouts.getFloat(c.id+".size",1);
         float cx=layouts.getFloat(c.id+".x",c.area.centerX()/(getWidth()/scale))*(getWidth()/scale);
         float cy=layouts.getFloat(c.id+".y",c.area.centerY()/(getHeight()/scale))*(getHeight()/scale);
         c.area.set(cx-w*factor/2,cy-h*factor/2,cx+w*factor/2,cy+h*factor/2);
         clamp(c);controls.add(c);
     }
+    /** x, or its mirror image when the steering is on the right. */
+    private float side(float x,float width,float w) {return flip?w-x-width:x;}
+    /** Where the map ends on the screen, in pixels: the picture is centred, 16:9 or 4:3. */
+    private float mapRight() {
+        float pw=Math.min(getWidth(),getHeight()*(wide?16f/9:4f/3));
+        return (getWidth()-pw)/2+pw*(GameOptions.MAP_X+GameOptions.MAP_SIZE)/720;
+    }
+    /** Alpha goes to each brush: no off-screen buffer for the whole screen. */
+    @Override public boolean hasOverlappingRendering() {return false;}
     private void clamp(Control c) {
         float w=getWidth()/scale,h=getHeight()/scale;
         float dx=c.area.left<4?4-c.area.left:c.area.right>w-4?w-4-c.area.right:0;
@@ -96,12 +107,14 @@ final class RacingControlsView extends View {
         lastGameMode=driving;racing=driving;layoutControls();
     }
     boolean isDriving() {return racing&&!editing&&!hiddenByGamepad;}
-    /** A physical gamepad is connected: get out of the way until the screen is touched. */
+    boolean tilting() {return style!=null&&style.equals("tilt");}
+    void relayout() {layoutControls();}
     /** The pad was used while the controls were showing after a touch: get out of the way again. */
     void gamepadUsed() {
         if(!gamepadConnected||hiddenByGamepad||editing)return;
         releaseAll();hiddenByGamepad=true;invalidate();
     }
+    /** A physical gamepad is connected: get out of the way until the screen is touched. */
     void setGamepadConnected(boolean connected) {
         if(gamepadConnected==connected)return;
         gamepadConnected=connected;
@@ -111,31 +124,41 @@ final class RacingControlsView extends View {
     private void layoutControls() {
         releaseAll(); controls.clear();selected=null;dragPointer=-1;
         if(getWidth()==0)return;
-        scale=Math.min(getResources().getDisplayMetrics().density, getWidth()/820f);
+        style=GameOptions.get(getContext(),GameOptions.STEER);flip=GameOptions.get(getContext(),GameOptions.SIDE).equals("right");
+        haptic=GameOptions.get(getContext(),GameOptions.HAPTIC).equals("1");
+        setAlpha(editing?1:Float.parseFloat(GameOptions.get(getContext(),GameOptions.ALPHA)));
+        scale=Math.min(getResources().getDisplayMetrics().density, getWidth()/820f)*Float.parseFloat(GameOptions.get(getContext(),GameOptions.SIZE));
         float w=getWidth()/scale, h=getHeight()/scale, bottom=h-20;
         add(w-62,16,46,"settings",EDIT);
         add(w-118,16,46,racing?"menu":"wheel",MODE);
         if(racing) {
-            add(16,16,46,"pause",START);
-            add(72,16,46,"map",BACK);        // navigation system
-            add(128,16,46,"camera",BLACK);
-            add(184,16,46,"lights",WHITE);
-            add(240,16,46,"lookBack",Y);
+            // Right of the map when it is on top, so nothing covers it.
+            float tx=mapTop?Math.max(16,mapRight()/scale+10):16,ts=46;
+            add(tx,16,ts,"pause",START);
+            add(tx+54,16,ts,"map",BACK);        // navigation system
+            add(tx+108,16,ts,"camera",BLACK);
+            add(tx+162,16,ts,"lights",WHITE);
+            add(tx+216,16,ts,"lookBack",Y);
+            float row;                          // the d-pad's row, just above the steering
             if(style.equals("arrows")) {
-                add(20,bottom-96,96,"left",STEER_LEFT);
-                add(128,bottom-96,96,"right",STEER_RIGHT);
-            } else add(22,bottom-164,164,164,WHEEL,"stick",STICK,0);
-            add(w-110,bottom-154,90,154,PEDAL,"gas",RT,0xFF1E7A4A);
-            add(w-206,bottom-110,82,110,PEDAL,"brake",LT,0xFF8A2A2A);
-            add(w-292,bottom-74,72,"handbrake",A);
-            add(w-94,bottom-236,70,"nitro",X);
-            add(w-180,bottom-192,64,"weight",B);
-            add(w-262,bottom-156,60,"ability",LS);
+                float d=112;row=bottom-d-58;
+                add(side(20,2*d+14,w),bottom-d,d,"left",STEER_LEFT);
+                add(side(20,2*d+14,w)+d+14,bottom-d,d,"right",STEER_RIGHT);
+            } else if(style.equals("wheel")) {
+                row=bottom-222;add(side(22,164,w),bottom-164,164,164,WHEEL,"stick",STICK,0);
+            } else row=bottom-44;
+            add(side(w-110,90,w),bottom-154,90,154,PEDAL,"gas",RT,0xFF1E7A4A);
+            add(side(w-206,82,w),bottom-110,82,110,PEDAL,"brake",LT,0xFF8A2A2A);
+            add(side(w-292,72,w),bottom-74,72,"handbrake",A);
+            add(side(w-94,70,w),bottom-236,70,"nitro",X);
+            add(side(w-180,64,w),bottom-192,64,"weight",B);
+            add(side(w-262,60,w),bottom-156,60,"ability",LS);
             // d-pad: radar, hydraulics and music
-            add(20,bottom-250,44,"dpadLeft",LEFT);
-            add(70,bottom-250,44,"dpadUp",UP);
-            add(120,bottom-250,44,"dpadDown",DOWN);
-            add(170,bottom-250,44,"music",RIGHT);
+            float rx=side(20,194,w);
+            add(rx,row,44,"dpadLeft",LEFT);
+            add(rx+50,row,44,"dpadUp",UP);
+            add(rx+100,row,44,"dpadDown",DOWN);
+            add(rx+150,row,44,"music",RIGHT);
         } else {
             float d=62,cx=24+d*1.5f,cy=bottom-d*1.5f;
             add(cx-d/2,cy-d*1.5f,d,"up",UP);
@@ -172,7 +195,7 @@ final class RacingControlsView extends View {
             drawToolbarButton(canvas,new RectF(w/2-94,18,w/2-54,58),"+");
             drawToolbarButton(canvas,new RectF(w/2-46,18,w/2+58,58),"GUARDAR");
             drawToolbarButton(canvas,new RectF(w/2+66,18,w/2+170,58),"CANCELAR");
-            drawToolbarButton(canvas,new RectF(w/2-65,70,w/2+65,106),"OPCIONES");
+            if(racing)drawToolbarButton(canvas,new RectF(w/2-110,70,w/2+110,106),"Arrastra los botones para moverlos");
         }
         canvas.restore();
     }
@@ -327,7 +350,6 @@ final class RacingControlsView extends View {
         int action=e.getActionMasked(),index=e.getActionIndex();
         float x=e.getX(index)/scale,y=e.getY(index)/scale,w=getWidth()/scale;
         if(action==MotionEvent.ACTION_DOWN) {
-            if(x>=w/2-65&&x<=w/2+65&&y>=70&&y<=106) {showOptions();return true;}
             if(y>=18&&y<=58) {
                 boolean handled=true;
                 if(x>=w/2-250&&x<=w/2-150) {for(Control c:controls)c.area.set(c.original);selected=null;}
@@ -348,19 +370,48 @@ final class RacingControlsView extends View {
         invalidate();return true;
     }
     private void showOptions() {
+        ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
+        for(GameOptions.Option o:GameOptions.CONTROLS) {
+            names.add(o.title+": "+o.label(GameOptions.get(getContext(),o.key)));actions.add(()->choose(o));
+        }
+        names.add("Mover y cambiar el tamaño de cada botón");actions.add(()->{releaseAll();editing=true;layoutControls();});
+        names.add("Mostrar u ocultar botones");actions.add(this::chooseHidden);
+        names.add("Ajustar la inclinación");actions.add(configureTilt);
+        names.add("Mando físico: asignar botones");actions.add(padMap);
+        names.add("Mostrar u ocultar FPS");actions.add(toggleFps);
+        names.add("Guardar diseño con nombre");actions.add(this::saveNamedLayout);
+        names.add("Cargar diseño guardado");actions.add(this::loadNamedLayout);
+        names.add("Restablecer posiciones");actions.add(()->{resetPositions(getContext());layoutControls();});
+        names.add("Salir del juego");actions.add(quit);
         new AlertDialog.Builder(getContext()).setTitle("Opciones de controles")
-                .setItems(new String[]{"Dirección: volante analógico / flechas","Conducción por inclinación","Mostrar u ocultar FPS","Guardar diseño con nombre","Cargar diseño guardado","Salir del juego"},(dialog,which)->{
-                    if(which==0)chooseStyle();else if(which==1)configureTilt.run();
-                    else if(which==2)toggleFps.run();else if(which==3)saveNamedLayout();else if(which==4)loadNamedLayout();else quit.run();
-                }).setNegativeButton("Cerrar",null).show();
+                .setItems(names.toArray(new String[0]),(dialog,which)->actions.get(which).run()).setNegativeButton("Cerrar",null).show();
     }
-    private void chooseStyle() {
-        String[] ids={"wheel","arrows"};
-        new AlertDialog.Builder(getContext()).setTitle("Estilo de conducción")
-                .setSingleChoiceItems(new String[]{"Volante · giro analógico","Flechas · izquierda y derecha"},style.equals("arrows")?1:0,(dialog,which)->{
-                    style=ids[which];layouts.edit().putString("style",style).apply();
-                    layoutControls();dialog.dismiss();
+    private void choose(GameOptions.Option o) {
+        int checked=java.util.Arrays.asList(o.values).indexOf(GameOptions.get(getContext(),o.key));
+        new AlertDialog.Builder(getContext()).setTitle(o.title).setSingleChoiceItems(o.labels,checked,(dialog,which)->{
+            GameOptions.set(getContext(),o.key,o.values[which]);dialog.dismiss();layoutControls();
+            if(o.key.equals(GameOptions.STEER)&&o.values[which].equals("tilt"))configureTilt.run();
+        }).setNegativeButton("Cancelar",null).show();
+    }
+    private void chooseHidden() {
+        String[] names={"Pausa","Mapa de la ciudad","Cámara","Luces","Mirar atrás","Nitro","Peso a dos ruedas","Habilidad especial","Freno de mano",
+                "Música anterior","Cruceta arriba","Cruceta abajo","Música siguiente"};
+        int[] codes={START,BACK,BLACK,WHITE,Y,X,B,LS,A,LEFT,UP,DOWN,RIGHT};
+        boolean[] shown=new boolean[codes.length];
+        for(int i=0;i<codes.length;++i)shown[i]=!layouts.getBoolean("hide."+codes[i],false);
+        new AlertDialog.Builder(getContext()).setTitle("Botones visibles al conducir")
+                .setMultiChoiceItems(names,shown,(dialog,which,on)->shown[which]=on)
+                .setPositiveButton("Guardar",(dialog,which)->{
+                    SharedPreferences.Editor save=layouts.edit();
+                    for(int i=0;i<codes.length;++i)save.putBoolean("hide."+codes[i],!shown[i]);
+                    save.commit();layoutControls();
                 }).setNegativeButton("Cancelar",null).show();
+    }
+    /** Every button back to its place; the options, the saved designs and the pad's buttons stay. */
+    static void resetPositions(Context context) {
+        SharedPreferences prefs=GameOptions.touch(context);SharedPreferences.Editor save=prefs.edit();
+        for(String key:prefs.getAll().keySet())if(key.matches("(v[0-9]+|hide)\\..*"))save.remove(key);
+        save.commit();
     }
     private void saveNamedLayout() {
         EditText name=new EditText(getContext());name.setSingleLine();name.setHint("Nombre del layout");
@@ -370,7 +421,7 @@ final class RacingControlsView extends View {
         dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String value=name.getText().toString().trim();if(value.isEmpty()) {name.setError("Escribe un nombre");return;}
             try {
-                JSONObject data=new JSONObject();data.put("style",style);
+                JSONObject data=new JSONObject();data.put("style",style);data.put("side",flip?"right":"left");
                 for(Control c:controls) {JSONObject item=new JSONObject();
                     item.put("x",c.area.centerX()/(getWidth()/scale));item.put("y",c.area.centerY()/(getHeight()/scale));
                     item.put("size",c.area.width()/c.original.width());data.put(c.id,item);}
@@ -387,11 +438,11 @@ final class RacingControlsView extends View {
         new AlertDialog.Builder(getContext()).setTitle("Cargar layout").setItems(names.toArray(new String[0]),(dialog,which)->{
             try {
                 JSONObject data=new JSONObject(layouts.getString(prefix+names.get(which),"{}"));
-                style=data.getString("style");SharedPreferences.Editor save=layouts.edit().putString("style",style);
-                java.util.Iterator<String> ids=data.keys();while(ids.hasNext()) {String id=ids.next();if(id.equals("style"))continue;
+                SharedPreferences.Editor save=layouts.edit().putString(GameOptions.STEER,data.getString("style")).putString(GameOptions.SIDE,data.optString("side","left"));
+                java.util.Iterator<String> ids=data.keys();while(ids.hasNext()) {String id=ids.next();if(id.equals("style")||id.equals("side"))continue;
                     JSONObject item=data.getJSONObject(id);save.putFloat(id+".x",(float)item.getDouble("x"))
                             .putFloat(id+".y",(float)item.getDouble("y")).putFloat(id+".size",(float)item.getDouble("size"));}
-                save.apply();layoutControls();
+                save.commit();layoutControls();
             }catch(org.json.JSONException exception) {Toast.makeText(getContext(),"No se pudo cargar el layout",Toast.LENGTH_SHORT).show();}
         }).setNegativeButton("Cancelar",null).show();
     }
@@ -424,7 +475,7 @@ final class RacingControlsView extends View {
     private void hold(Control c) {
         if(c==null||++c.held!=1)return;
         if(c.scan>=0)press(c.scan,true);
-        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        if(haptic)performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
     private void release(Control c) { if(c!=null && --c.held==0) {
         if(c.scan>=0)press(c.scan,false);
@@ -474,7 +525,7 @@ final class RacingControlsView extends View {
             Control c=fingers.remove(id); release(c);
             if(c!=null && c==hit(e.getX(index),e.getY(index))) {
                 if(c.scan==MODE) {racing=!racing;layoutControls();}
-                else if(c.scan==EDIT) {releaseAll();editing=true;selected=null;}
+                else if(c.scan==EDIT) {releaseAll();showOptions();}
                 performClick();
             }
             if(action==MotionEvent.ACTION_UP)releaseAll();  // the last finger left

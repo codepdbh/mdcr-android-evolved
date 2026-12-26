@@ -28,6 +28,14 @@ Descarga el APK y sigue el tutorial en [Releases](https://github.com/codepdbh/md
 Requisitos: Android 10 o superior, ARM64 y OpenGL ES 3.1 (recomendado 3.2).
 También hay un APK de 32 bits experimental: compila, pero no se ha probado en ningún teléfono.
 
+## Controles
+Por defecto se conduce con **dos botones, izquierda y derecha**. En las opciones del launcher, o en el juego con el botón de ajustes, puedes cambiar a joystick o a inclinación, pasar la dirección al otro lado, y ajustar el tamaño, la transparencia y la vibración. También se puede mover u ocultar cada botón y elegir qué hace cada botón de un mando físico al conducir.
+
+El minimapa sale arriba a la izquierda para que los dedos no lo tapen; la opción **Minimapa** lo devuelve a su sitio original.
+
+## Reportar un problema
+Pulsa **Reportar un problema** en el launcher. Se abre un issue de GitHub con los datos del teléfono y las líneas de error ya escritas: cuenta qué pasó y envíalo. El registro completo queda copiado, para pegarlo al final. Necesitas una cuenta de GitHub, y el reporte es público.
+
 ## Compilar
 Ver [docs/ANDROID.md](docs/ANDROID.md).
 

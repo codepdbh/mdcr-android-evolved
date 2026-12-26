@@ -34,6 +34,9 @@ inclinación. Los modos de 60 y 120 FPS funcionan, pero este teléfono se queda 
 Sin probar: mando, girar inclinando el teléfono de verdad, disco USA, GLES 3.1 y cualquier GPU que no sea la
 Adreno 610. Los perfiles de Mali, Immortalis, Xclipse y PowerVR salen de sus características, no de medidas.
 
+**0.2.0, sin probar en ningún teléfono:** minimapa arriba a la izquierda, dirección con dos botones y sus opciones,
+asignación de botones del mando, bloqueo en horizontal y "Reportar un problema". Compila en 64 y 32 bits, nada más.
+
 ## Cómo funciona en Android
 
 - **Hilos.** Juego, lista de la GPU y OpenGL, en los núcleos rápidos (`android_perf.c`), con avisos ADPF donde existan.
@@ -43,6 +46,9 @@ Adreno 610. Los perfiles de Mali, Immortalis, Xclipse y PowerVR salen de sus car
 - **Segundo plano** (`android_pause.c`). El hilo de OpenGL suelta la superficie, otro toma el candado del juego y los
   relojes se paran hasta volver.
 - **Audio.** Un limitador que baja la ganancia sin deformar la onda; el volumen es lineal.
+
+- **Posición del HUD** (`MC3_HUD_POS=<elemento>:<x>,<y>;...`, en píxeles del juego, -1 la conserva). Sustituye a
+  `sub_000B7080`; el 1 es el minimapa. Sólo con un jugador. `MC3_HUD_TRACE=1` escribe cada elemento y su sitio.
 
 ## Medir
 

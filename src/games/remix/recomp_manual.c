@@ -2558,3 +2558,49 @@ void sub_003C3D23(void)
         apu_dsp_ack_add(block + 0x810);
     sub_003C3D23_gen();
 }
+
+/* ── The HUD's places: the race map where the thumbs are not ──
+ *
+ * sub_000B7080 (thiscall on the HUD; element, int *x, int *y) gives each HUD
+ * element its corner from the tuning's anchors ("anchor.localMap.X" ...);
+ * elements: 0 speedometer, 1 localMap, 2 globalMap, 3 rearviewMirror,
+ * 4 leftStatsGrp, 5 rightStatsGrp, 6 chat, 7 notify, 8 origin, 9 careerMap.
+ * The map's frame, icons and picture all start from the same corner.
+ * MC3_HUD_POS=<element>:<x>,<y>[;...] puts elements elsewhere (title pixels,
+ * -1 keeps a coordinate); one player only: a split screen keeps its own.
+ * MC3_HUD_TRACE=1 logs what the tuning says. */
+extern void sub_000B7080_gen(void);
+void sub_000B7080(void)
+{
+    static int pos[10][2], ready, trace;
+    uint32_t hud = g_ecx, what = MEM32(g_esp + 4), px = MEM32(g_esp + 8), py = MEM32(g_esp + 12);
+    if (!ready) {
+        const char *e = getenv("MC3_HUD_TRACE"), *p = getenv("MC3_HUD_POS");
+        int i, k, x, y;
+        trace = e && e[0] == '1';
+        for (i = 0; i < 10; i++)
+            pos[i][0] = pos[i][1] = -1;
+        while (p && *p) {
+            if (sscanf(p, "%d:%d,%d", &k, &x, &y) == 3 && k >= 0 && k < 10) {
+                pos[k][0] = x;
+                pos[k][1] = y;
+            }
+            if ((p = strchr(p, ';')) != NULL)
+                p++;
+        }
+        ready = 1;
+    }
+    sub_000B7080_gen();
+    if (what >= 10)
+        return;
+    if (trace)
+        fprintf(stderr, "[HUD] element %u of %08X: %d,%d on %ux%u, %u player(s)\n", what, hud,
+                (int)MEM32(px), (int)MEM32(py), MEM32(0x004B4D60u), MEM32(0x004B4D64u),
+                MEM32(MEM32(0x0053F2E0u) + 0x50));
+    if (MEM32(MEM32(0x0053F2E0u) + 0x50) > 1)
+        return;
+    if (pos[what][0] >= 0)
+        MEM32(px) = (uint32_t)pos[what][0];
+    if (pos[what][1] >= 0)
+        MEM32(py) = (uint32_t)pos[what][1];
+}

@@ -20,12 +20,12 @@ android {
         applicationId 'com.mdcr.androidevolved'
         minSdk 29
         targetSdk 35
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 2
+        versionName '0.2.0'
         ndk { abiFilters abi }
         externalNativeBuild { cmake {
             arguments "-DMC3_REPO=${fwd(repo)}", "-DMC3_SDL_DIR=${fwd(sdl)}", '-DMC3_GAME=remix',
-                      '-DMC3_PACKAGE_EDITION=eur', '-DMC3_VERSION=0.1.0', '-DMC3_NATIVE_BINK=OFF',
+                      '-DMC3_PACKAGE_EDITION=eur', '-DMC3_VERSION=0.2.0', '-DMC3_NATIVE_BINK=OFF',
                       '-DANDROID_STL=c++_static', "-DMC3_PGO=${pgo}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
         } }
     }
